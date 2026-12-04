@@ -170,6 +170,9 @@ More things to say:
 - "Describe the MIDI file ~/Downloads/groove.mid and write a bass line that fits it."
 - "Give me a 4-bar drum fill at 140 BPM as its own file so I can drag it into my song."
 
+For a longer walkthrough see the [tutorial](docs/tutorial.md), and for many more
+ideas the [example prompts](docs/example-prompts.md).
+
 ## The song library (free to use)
 
 The bridge ships with a small library of songs you can drop into videos without

@@ -1,0 +1,13 @@
+{
+  "title": "Two Stops Early",
+  "tempo": 92,
+  "time_signature": [4, 4],
+  "key": "A minor",
+  "tracks": [
+    {"name": "Pad", "instrument": "pad", "chords": {"progression": "i VI III VII", "voicing": "triad", "rhythm": "whole", "repeat": 2}},
+    {"name": "Keys", "instrument": "electric_piano", "chords": {"progression": "i VI III VII", "voicing": "seventh", "rhythm": "arpeggio", "octave": 4, "repeat": 2}},
+    {"name": "Bass", "instrument": "synth_bass", "bassline": {"follow_chords_of": "Pad", "style": "root_fifth"}},
+    {"name": "Hum Guide", "instrument": "lead", "melody": "r:1 C5:1 C5:1 E5:1 | D5:2 C5:2 | r:1 C5:1 C5:1 E5:1 | G5:1.5 E5:0.5 D5:2 | r:1 E5:1 E5:1 G5:1 | A5:2 G5:2 | E5:1 D5:1 C5:1 B4:1 | A4:4"},
+    {"name": "Drums", "drums": true, "pattern": {"kick": "x.......x.x.....", "snare": "....x.......x...", "hihat": "x.x.x.x.x.x.x.x."}}
+  ]
+}
