@@ -13,6 +13,7 @@ Safety rules for everything that plays:
 from __future__ import annotations
 
 import math
+import threading
 import time
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Protocol
@@ -130,6 +131,16 @@ class PlayReport:
     messages_sent: int
     seconds: float
     notes: int
+    stopped: bool = False
+
+
+# Set by stop_playback(); checked by perform() between events and while waiting.
+_STOP = threading.Event()
+
+
+def request_stop() -> None:
+    """Ask any playback in progress to stop (it then sends all-notes-off)."""
+    _STOP.set()
 
 
 def perform(
@@ -143,15 +154,22 @@ def perform(
     out = (backend or default_backend)()
     sounding: set[tuple[int, int]] = set()
     sent = 0
+    stopped = False
+    _STOP.clear()
     try:
         ports = list(out.get_ports())
         idx = choose_port(ports, port)
         out.open_port(idx)
         t0 = clock()
         for ev in sorted(events, key=lambda e: e.seconds):
-            wait = ev.seconds - (clock() - t0)
-            if wait > 0:
-                sleep(wait)
+            while not _STOP.is_set():
+                wait = ev.seconds - (clock() - t0)
+                if wait <= 0:
+                    break
+                sleep(min(wait, 0.05))
+            if _STOP.is_set():
+                stopped = True
+                break
             msg = list(ev.message)
             out.send_message(msg)
             sent += 1
@@ -162,7 +180,7 @@ def perform(
             elif status == 0x80 or (status == 0x90 and msg[2] == 0):
                 sounding.discard((ch, msg[1]))
         notes = sum(1 for e in events if (e.message[0] & 0xF0) == 0x90 and e.message[2] > 0)
-        return PlayReport(port=ports[idx], messages_sent=sent, seconds=round(clock() - t0, 3), notes=notes)
+        return PlayReport(port=ports[idx], messages_sent=sent, seconds=round(clock() - t0, 3), notes=notes, stopped=stopped)
     finally:
         # Runs on success, on error and on KeyboardInterrupt: never leave stuck notes.
         try:

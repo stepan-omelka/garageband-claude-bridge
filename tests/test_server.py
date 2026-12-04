@@ -19,6 +19,7 @@ EXPECTED_TOOLS = {
     "compose_and_open",
     "list_midi_outputs",
     "play_notes",
+    "stop_playback",
     "play_midi_file",
     "garageband_transport",
     "bridge_status",
@@ -365,3 +366,38 @@ def test_stdio_server_starts_and_lists_tools(tmp_path):
     names, status = anyio.run(go)
     assert names == EXPECTED_TOOLS
     assert not status.isError
+
+
+def test_stop_playback_aborts_perform():
+    import threading
+    from garageband_bridge import live
+
+    class FakeOut:
+        def __init__(self):
+            self.sent = []
+        def get_ports(self):
+            return ["IAC Driver Bus 1"]
+        def open_port(self, i):
+            pass
+        def send_message(self, m):
+            self.sent.append(m)
+        def close_port(self):
+            pass
+
+    out = FakeOut()
+    events, _ = live.notes_to_events(
+        [{"pitch": "C4", "start": i, "duration": 1} for i in range(8)], 300, 0, 4
+    )
+    threading.Timer(0.15, live.request_stop).start()
+    rep = live.perform(events, None, lambda: out)
+    assert rep.stopped
+    assert rep.notes == 8  # notes in the request
+    # far fewer than all 16 note messages were sent, and all-notes-off was sent last
+    note_msgs = [m for m in out.sent if (m[0] & 0xF0) in (0x80, 0x90)]
+    assert len(note_msgs) < 16
+    assert out.sent[-1][0] & 0xF0 == 0xB0
+
+
+def test_stop_playback_tool(server):
+    res = call(server, "stop_playback", {})
+    assert not res.isError

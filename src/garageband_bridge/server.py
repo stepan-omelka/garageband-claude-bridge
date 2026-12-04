@@ -407,6 +407,13 @@ def build_server(
 
         return await anyio.to_thread.run_sync(guarded, body)
 
+    @mcp.tool()
+    def stop_playback() -> CallToolResult:
+        """Stop any live playback started by play_notes or play_midi_file. The playing call then
+        sends all-notes-off and returns early. Safe to call when nothing is playing."""
+        live.request_stop()
+        return ok("Stop requested. Any playback in progress ends now and all notes are switched off.")
+
     # -------------------------------------------------------------- GarageBand UI
     @mcp.tool()
     def garageband_transport(action: str) -> CallToolResult:

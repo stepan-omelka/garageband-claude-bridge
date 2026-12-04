@@ -50,7 +50,7 @@ In Terminal:
 
 ```bash
 brew install uv            # or: curl -LsSf https://astral.sh/uv/install.sh | sh
-git clone <this repository's URL> garageband-bridge
+git clone https://github.com/stepan-omelka/garageband-claude-bridge garageband-bridge
 cd garageband-bridge
 uv sync
 ```

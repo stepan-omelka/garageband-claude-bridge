@@ -31,11 +31,15 @@ undocumented); say so in the README instead of attempting it.
 
 ## Tech stack
 
-- Python ≥ 3.10, packaged with `pyproject.toml`, runnable via `uv run` or `pipx`.
-- Official MCP Python SDK (`mcp` package, `FastMCP`), stdio transport.
-- `mido` for MIDI file writing; `python-rtmidi` for live ports — import it
-  **lazily** so everything else works (and tests pass) on machines without it
-  or without macOS.
+- Python 3.12, pinned via `.python-version` (python-rtmidi has no macOS wheels
+  for 3.13+, so a newer Python would force a source build needing Xcode tools).
+  Packaged with `pyproject.toml`, runnable via `uv run` or `pipx`.
+- Official MCP Python SDK pinned to `mcp>=1.9,<2`, using
+  `mcp.server.fastmcp.FastMCP` with stdio transport. (mcp 2.x renamed it to
+  `mcp.server.mcpserver.MCPServer`; do not mix the two.)
+- `mido` for MIDI file writing; `python-rtmidi>=1.5; sys_platform == 'darwin'`
+  for live ports (macOS-only dependency). Import it **lazily** so everything
+  else works (and tests pass) on machines without it or without macOS.
 - No other heavy dependencies.
 
 ## Project layout
@@ -103,6 +107,23 @@ dataclasses with clear errors) this shape:
 - Tracks may also be generated from helpers: `"chords": {"progression": "i VI III VII", "bars_per_chord": 1, "voicing": "triad|seventh", "rhythm": "whole|half|quarter|arpeggio"}`
   and `"bassline": {"follow_chords_of": "Keys", "style": "root|root_fifth|walking"}`.
 
+### Exact semantics (implement these, don't improvise)
+
+- Drum track without `bars`: the pattern loops to the length of the song.
+- Optional `steps_per_beat` on drum patterns (default 4) so 3/4 and 6/8 work.
+- Chord `rhythm`: `whole` = one hit per bar, `half`/`quarter` as named,
+  `eighth` allowed, `arpeggio` = eighth notes cycling up the chord.
+- Bass `style`: `root` = one note per bar, `root_fifth` = root then fifth on
+  half bars, `walking` = quarter notes ending with a chromatic approach note
+  into the next chord.
+- Accidentals on roman numerals (`bVII`, `#iv`) are measured from the parallel
+  major (so `bVII` in A minor is G major).
+- If a note overlaps an earlier note of the same pitch on the same channel,
+  cut the earlier one short.
+- Drum tracks get no program change.
+- Tracks may set `octave`, default `velocity`, `start` offset (beats) and
+  `repeat` (times to loop the track's material).
+
 ## MCP tools to expose
 
 Each tool returns concise, human-readable text plus structured data where
@@ -112,11 +133,11 @@ useful. Validate inputs and return actionable errors (never stack traces).
 |---|---|
 | `music_theory` | Given key/scale or a progression in roman numerals or chord symbols (`Am F C G`), return note names and MIDI numbers. Lets Claude check its work. |
 | `create_midi_file` | Song spec → `.mid` saved to the output folder (default `~/Music/Claude Sketches/`, overridable via `GB_BRIDGE_OUTPUT_DIR`). Returns path, track list, bar count, duration in seconds. Never overwrite silently: add `-2`, `-3`… suffixes. |
-| `describe_midi_file` | Read any `.mid` and summarise tracks, note counts, pitch range, tempo, length — so Claude can inspect files the user exported from GarageBand (File → Export… isn't MIDI, but the user may have MIDI from elsewhere). |
+| `describe_midi_file` | Read any `.mid` and summarise tracks, note counts, pitch range, tempo, length — for MIDI files from other apps or the web (GarageBand itself cannot export MIDI). |
 | `open_in_garageband` | `open -a GarageBand <file.mid>` (macOS only). Returns a clear message off macOS or if GarageBand isn't installed (check `/Applications/GarageBand.app` and `mdfind kMDItemCFBundleIdentifier == com.apple.garageband10`). |
 | `compose_and_open` | Convenience: `create_midi_file` + `open_in_garageband`. |
 | `list_midi_outputs` | List available MIDI output ports (lazy rtmidi), highlight IAC ports, and explain how to enable the IAC Driver if none is found. |
-| `play_notes` | Send notes/chords live to a port (default: first port whose name contains "IAC"). Accepts the same note objects as a track + tempo. Hard cap at 64 bars and send all-notes-off at the end and on any error. |
+| `play_notes` | Send notes/chords live to a port (default: first port whose name contains "IAC"). Accepts the same note objects as a track + tempo. Hard cap at 64 bars and send all-notes-off at the end and on any error. Playback may block the tool call (run it in a worker thread so the server stays responsive); add a `stop_playback` tool that sends all-notes-off and aborts any current playback. |
 | `play_midi_file` | Stream an existing `.mid` to the port in real time (same safety caps). |
 | `garageband_transport` | Optional UI scripting: `activate`, `play_stop` (Space), `record` (R), `go_to_start` (Return). Requires Accessibility permission for the host app; detect the "not allowed assistive access" error (-1719 / -25211) and explain exactly which app to enable in System Settings → Privacy & Security → Accessibility. |
 | `bridge_status` | Report OS, whether GarageBand is installed/running, rtmidi availability, IAC ports found, output folder. Claude should call this first. |
@@ -151,7 +172,7 @@ their existing project if they want to keep their own recordings).
 
 Include, in this order:
 1. What it can and can't do (the honest limits above, in plain words).
-2. Install: `brew install uv` (or pipx), clone, `uv sync`.
+2. Install: `brew install uv` (or pipx), `git clone https://github.com/stepan-omelka/garageband-claude-bridge`, `uv sync`.
 3. One-time Mac setup: enable IAC Driver (exact clicks), optional
    Accessibility permission.
 4. Connect to **Claude Desktop**: the exact `claude_desktop_config.json` snippet
@@ -164,11 +185,11 @@ Include, in this order:
 
 ## Definition of done
 
-1. `uv run pytest` passes (show the output).
-2. `uv run garageband-bridge demo` produces a valid `.mid` (show
-   `describe_midi_file` output for it).
+1. `uv run pytest` passes (include the summary line in your final report).
+2. `uv run garageband-bridge demo` produces a valid `.mid` (include the
+   `describe_midi_file` output for it in your report).
 3. The server starts over stdio and lists all tools (verify with an MCP client
-   call, e.g. the SDK's in-memory client, and show the tool list).
+   call, e.g. the SDK's in-memory client, and include the tool list).
 4. Clearly report which checks could not run in your environment (e.g. live
    MIDI and GarageBand itself need a Mac) — do not claim them as tested.
-5. Commit with clear messages.
+5. Commit in small logical steps (e.g. core library, server, tests, docs) with clear messages.
