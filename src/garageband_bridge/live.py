@@ -162,11 +162,12 @@ def perform(
         out.open_port(idx)
         t0 = clock()
         for ev in sorted(events, key=lambda e: e.seconds):
-            while not _STOP.is_set():
-                wait = ev.seconds - (clock() - t0)
-                if wait <= 0:
-                    break
-                sleep(min(wait, 0.05))
+            # Sleep in short slices so a stop request is noticed quickly.
+            wait = ev.seconds - (clock() - t0)
+            while wait > 0 and not _STOP.is_set():
+                step = min(wait, 0.05)
+                sleep(step)
+                wait -= step
             if _STOP.is_set():
                 stopped = True
                 break
