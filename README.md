@@ -1,5 +1,8 @@
 # garageband-bridge
 
+[![tests](https://github.com/stepan-omelka/garageband-claude-bridge/actions/workflows/tests.yml/badge.svg)](https://github.com/stepan-omelka/garageband-claude-bridge/actions/workflows/tests.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 Let Claude write music for you and get it straight into **GarageBand** on your Mac,
 or play musical ideas live into the track you have selected.
 
@@ -167,6 +170,35 @@ More things to say:
 - "Describe the MIDI file ~/Downloads/groove.mid and write a bass line that fits it."
 - "Give me a 4-bar drum fill at 140 BPM as its own file so I can drag it into my song."
 
+## The song library (free to use)
+
+The bridge ships with a small library of songs you can drop into videos without
+copyright worries:
+
+| Song | Where it comes from | License |
+|---|---|---|
+| Ode to Joy | Beethoven, Symphony No. 9 (1824) | public domain |
+| Canon in D (theme) | Pachelbel (c. 1700) | public domain |
+| Greensleeves | English folk song (16th c.) | public domain |
+| Twinkle Twinkle Little Star | French folk melody (1761) | public domain |
+| Frere Jacques (3-voice round) | French folk round (18th c.) | public domain |
+| Sunny Vlog | original, upbeat ukulele pop | CC0 |
+| Lo-fi Study | original, chill lo-fi | CC0 |
+| Night Drive | original, synthwave | CC0 |
+
+The old melodies are public domain; the arrangements here are new and released
+under CC0 like the originals, so you can use all of them anywhere, no credit needed.
+Ask Claude "show me the song library" or "open Ode to Joy in GarageBand", or try it
+without Claude:
+
+```bash
+uv run garageband-bridge library            # list the songs
+uv run garageband-bridge library ode_to_joy # write it to a .mid (and open it on a Mac)
+```
+
+Each song is a plain JSON file in `src/garageband_bridge/library_data/`. Adding one is
+a good first contribution (public-domain or your own music only).
+
 ## Adding a part to one of your songs
 
 Ask, for example:
@@ -231,4 +263,20 @@ press Space twice in GarageBand.
 - Run the tests with `uv run pytest` (they work on Linux and without GarageBand).
 - The tools: `bridge_status`, `music_theory`, `create_midi_file`, `describe_midi_file`,
   `open_in_garageband`, `compose_and_open`, `list_midi_outputs`, `play_notes`,
-  `play_midi_file`, `garageband_transport`, plus the `songwriting_session` prompt.
+  `play_midi_file`, `stop_playback`, `garageband_transport`, `list_garageband_projects`,
+  `describe_garageband_project`, `add_part_to_project`, `list_library`,
+  `get_library_song`, `compose_from_library`, plus the `songwriting_session` prompt.
+- Melodies can be written compactly: `"melody": "E4:1 E4:1 F4:1 G4:1 r:1 C5+E5:2"`
+  (`PITCH:BEATS`, `r` = rest, `+` = chord, optional `:VELOCITY`).
+- [PROMPT.md](PROMPT.md) is the prompt this project was first built from by a Claude
+  agent; you can give it to Claude Code to rebuild or extend the bridge.
+
+## Contributing
+
+Issues and pull requests are welcome. Run `uv run pytest` before sending a change;
+the tests run on Linux and macOS in CI and never need GarageBand.
+
+## License
+
+[MIT](LICENSE) for the code. Library songs: public domain or CC0, see each file's
+`source` and `license` fields.

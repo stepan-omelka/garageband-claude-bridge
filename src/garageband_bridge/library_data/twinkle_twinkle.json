@@ -1,0 +1,26 @@
+{
+  "title": "Twinkle Twinkle Little Star",
+  "source": "Traditional French melody 'Ah! vous dirai-je, maman' (1761). Public domain. Arrangement by garageband-bridge.",
+  "license": "public-domain",
+  "tags": ["traditional", "kids", "lullaby"],
+  "tempo": 96,
+  "time_signature": [4, 4],
+  "key": "C major",
+  "tracks": [
+    {
+      "name": "Melody",
+      "instrument": "piano",
+      "melody": "C5:1 C5:1 G5:1 G5:1 | A5:1 A5:1 G5:2 | F5:1 F5:1 E5:1 E5:1 | D5:1 D5:1 C5:2 | G5:1 G5:1 F5:1 F5:1 | E5:1 E5:1 D5:2 | G5:1 G5:1 F5:1 F5:1 | E5:1 E5:1 D5:2 | C5:1 C5:1 G5:1 G5:1 | A5:1 A5:1 G5:2 | F5:1 F5:1 E5:1 E5:1 | D5:1 D5:1 C5:2"
+    },
+    {
+      "name": "Music Box",
+      "instrument": "electric_piano",
+      "chords": {"progression": "C C F C F C G C C F C G C F C G C C F C F C G C", "bars_per_chord": 0.5, "rhythm": "arpeggio", "octave": 4, "velocity": 60}
+    },
+    {
+      "name": "Bass",
+      "instrument": "bass",
+      "bassline": {"follow_chords_of": "Music Box", "style": "root"}
+    }
+  ]
+}

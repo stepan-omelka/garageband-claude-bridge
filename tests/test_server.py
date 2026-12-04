@@ -26,6 +26,9 @@ EXPECTED_TOOLS = {
     "list_garageband_projects",
     "describe_garageband_project",
     "add_part_to_project",
+    "list_library",
+    "get_library_song",
+    "compose_from_library",
 }
 
 

@@ -1,0 +1,28 @@
+{
+  "title": "Canon in D (Theme)",
+  "source": "Johann Pachelbel, Canon in D (c. 1680-1706). Public domain. Arrangement by garageband-bridge.",
+  "license": "public-domain",
+  "tags": ["classical", "wedding", "calm"],
+  "tempo": 66,
+  "time_signature": [4, 4],
+  "key": "D major",
+  "tracks": [
+    {
+      "name": "Violin",
+      "instrument": "strings",
+      "melody": "F#5:2 E5:2 | D5:2 C#5:2 | B4:2 A4:2 | B4:2 C#5:2 | D5:1 C#5:1 B4:1 A4:1 | G4:1 F#4:1 G4:1 E4:1 | D4:1 F#4:1 A4:1 G4:1 | F#4:1 D4:1 F#4:1 E4:1",
+      "melody_start": 16,
+      "melody_repeat": 2
+    },
+    {
+      "name": "Organ",
+      "instrument": "organ",
+      "chords": {"progression": "D A Bm F#m G D G A", "bars_per_chord": 0.5, "rhythm": "half", "octave": 3, "repeat": 6, "velocity": 58}
+    },
+    {
+      "name": "Cello",
+      "instrument": "bass",
+      "bassline": {"follow_chords_of": "Organ", "style": "root"}
+    }
+  ]
+}

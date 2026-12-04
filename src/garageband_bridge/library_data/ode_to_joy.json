@@ -1,0 +1,27 @@
+{
+  "title": "Ode to Joy",
+  "source": "Ludwig van Beethoven, Symphony No. 9 (1824). Public domain. Arrangement by garageband-bridge.",
+  "license": "public-domain",
+  "tags": ["classical", "uplifting"],
+  "tempo": 100,
+  "time_signature": [4, 4],
+  "key": "D major",
+  "tracks": [
+    {
+      "name": "Melody",
+      "instrument": "piano",
+      "melody": "F#5:1 F#5:1 G5:1 A5:1 | A5:1 G5:1 F#5:1 E5:1 | D5:1 D5:1 E5:1 F#5:1 | F#5:1.5 E5:0.5 E5:2 | F#5:1 F#5:1 G5:1 A5:1 | A5:1 G5:1 F#5:1 E5:1 | D5:1 D5:1 E5:1 F#5:1 | E5:1.5 D5:0.5 D5:2",
+      "melody_repeat": 2
+    },
+    {
+      "name": "Strings",
+      "instrument": "strings",
+      "chords": {"progression": "D D A A D D A A D D A A D D A D", "bars_per_chord": 0.5, "rhythm": "half", "octave": 3, "repeat": 2, "velocity": 70}
+    },
+    {
+      "name": "Bass",
+      "instrument": "bass",
+      "bassline": {"follow_chords_of": "Strings", "style": "root"}
+    }
+  ]
+}

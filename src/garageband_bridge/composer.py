@@ -226,6 +226,14 @@ class TrackSpec(BaseModel):
     pattern_start: float = Field(default=0, ge=0, description="Start of the drum pattern in beats")
     chords: ChordsSpec | None = None
     bassline: BasslineSpec | None = None
+    melody: str | None = Field(
+        default=None,
+        description="Compact melody: space-separated PITCH:BEATS tokens played one after another, "
+        "e.g. 'E4:1 E4:1 F4:1 G4:1 r:1 C5+E5:2'. 'r' is a rest, '+' stacks a chord, an optional "
+        "third part is velocity (G4:1:110), '|' bar lines are ignored.",
+    )
+    melody_start: float = Field(default=0, ge=0, description="Start of the melody in beats")
+    melody_repeat: int = Field(default=1, ge=1, le=64, description="Play the melody this many times")
 
     @field_validator("instrument")
     @classmethod
@@ -258,8 +266,8 @@ class TrackSpec(BaseModel):
                     f"track '{self.name}': channel 9 (MIDI channel 10) is the drum channel; "
                     "set \"drums\": true or pick another channel"
                 )
-            if not (self.notes or self.chords or self.bassline):
-                raise ValueError(f"track '{self.name}' is empty: give it 'notes', 'chords' or 'bassline'")
+            if not (self.notes or self.chords or self.bassline or self.melody):
+                raise ValueError(f"track '{self.name}' is empty: give it 'notes', 'melody', 'chords' or 'bassline'")
             if self.chords and self.bassline:
                 raise ValueError(f"track '{self.name}': use either 'chords' or 'bassline', not both")
         return self
@@ -407,6 +415,48 @@ def _explicit_notes(track: TrackSpec, idx: int) -> list[Note]:
     for n_i, n in enumerate(track.notes):
         where = f"tracks[{idx}] '{track.name}' notes[{n_i}]"
         out.append(Note(_pitch(n.pitch, track.drums, where), n.start, n.duration, n.velocity))
+    return out
+
+
+def parse_melody(text: str, start: float = 0.0, repeat: int = 1, default_velocity: int = 90, where: str = "melody") -> list[Note]:
+    """Parse the compact melody format (see TrackSpec.melody) into notes."""
+    tokens = [t for t in text.replace("|", " ").split() if t]
+    if not tokens:
+        raise SpecError(f"{where}: the melody is empty")
+    one: list[tuple[list[int], float, float, int]] = []
+    pos = 0.0
+    for i, tok in enumerate(tokens):
+        parts = tok.split(":")
+        if len(parts) not in (2, 3):
+            raise SpecError(f"{where}: token {i + 1} '{tok}' should look like PITCH:BEATS (e.g. E4:1, r:0.5)")
+        try:
+            dur = float(parts[1])
+        except ValueError:
+            raise SpecError(f"{where}: token {i + 1} '{tok}': '{parts[1]}' is not a number of beats") from None
+        if not dur > 0:
+            raise SpecError(f"{where}: token {i + 1} '{tok}': the length must be more than 0 beats")
+        vel = default_velocity
+        if len(parts) == 3:
+            try:
+                vel = int(parts[2])
+            except ValueError:
+                raise SpecError(f"{where}: token {i + 1} '{tok}': velocity must be a whole number") from None
+            if not 1 <= vel <= 127:
+                raise SpecError(f"{where}: token {i + 1} '{tok}': velocity must be 1-127")
+        if parts[0].lower() not in ("r", "rest", "-"):
+            pitches = []
+            for name in parts[0].split("+"):
+                try:
+                    pitches.append(theory.parse_note(name))
+                except TheoryError as e:
+                    raise SpecError(f"{where}: token {i + 1} '{tok}': {e}") from None
+            one.append((pitches, pos, dur, vel))
+        pos += dur
+    out: list[Note] = []
+    for r in range(repeat):
+        offset = start + r * pos
+        for pitches, p0, dur, vel in one:
+            out.extend(Note(p, offset + p0, dur, vel) for p in pitches)
     return out
 
 
@@ -630,6 +680,8 @@ def compose(spec: dict[str, Any] | SongSpec) -> ComposeResult:
     track_notes: list[list[Note]] = []
     for i, t in enumerate(song.tracks):
         notes = _explicit_notes(t, i)
+        if t.melody:
+            notes += parse_melody(t.melody, t.melody_start, t.melody_repeat, where=f"tracks[{i}] '{t.name}' melody")
         if t.chords:
             notes += _chord_notes(t, timelines[t.name], bpb)
         if t.bassline:

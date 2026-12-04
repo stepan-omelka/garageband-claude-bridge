@@ -1,0 +1,31 @@
+{
+  "title": "Sunny Vlog",
+  "source": "Original composition by garageband-bridge. Free to use (CC0).",
+  "license": "CC0-1.0",
+  "tags": ["original", "upbeat", "vlog", "pop"],
+  "tempo": 118,
+  "time_signature": [4, 4],
+  "key": "G major",
+  "tracks": [
+    {
+      "name": "Ukulele",
+      "instrument": "acoustic_guitar",
+      "chords": {"progression": "I V vi IV", "rhythm": "eighth", "octave": 4, "repeat": 4, "velocity": 72}
+    },
+    {
+      "name": "Bass",
+      "instrument": "bass",
+      "bassline": {"follow_chords_of": "Ukulele", "style": "root_fifth"}
+    },
+    {
+      "name": "Whistle",
+      "instrument": "lead",
+      "melody": "r:8 | B4:1 D5:1 G5:1.5 F#5:0.5 | E5:1 D5:1 B4:2 | C5:1 E5:1 A5:1.5 G5:0.5 | F#5:1 E5:1 D5:2 | B4:1 D5:1 G5:1.5 F#5:0.5 | E5:1 D5:1 B4:1 G4:1 | C5:1 E5:1 D5:1 C5:1 | B4:2 G4:2 | B4:1 D5:1 G5:1.5 F#5:0.5 | E5:1 D5:1 B4:2 | C5:1 E5:1 A5:1.5 G5:0.5 | F#5:1 D5:1 G5:2"
+    },
+    {
+      "name": "Drums",
+      "drums": true,
+      "pattern": {"kick": "x.......x.x.....", "snare": "....x.......x...", "hihat": "x.x.x.x.x.x.x.x.", "clap": "............x..."}
+    }
+  ]
+}

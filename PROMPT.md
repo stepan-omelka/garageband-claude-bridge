@@ -106,6 +106,9 @@ dataclasses with clear errors) this shape:
   (`x` = hit, `X` = accent, `.` = rest; 16 steps = one 4/4 bar by default) with
   a GM drum map (kick 36, snare 38, clap 39, hihat 42, open_hat 46, tom_low 45,
   tom_mid 47, tom_high 50, crash 49, ride 51).
+- Tracks may use a compact `melody` string instead of a long note list:
+  `"melody": "E4:1 E4:1 F4:1 G4:1 r:1 C5+E5:2"` (PITCH:BEATS, `r` rest, `+` chord,
+  optional `:VELOCITY`, `|` ignored), with `melody_start` and `melody_repeat`.
 - Tracks may also be generated from helpers: `"chords": {"progression": "i VI III VII", "bars_per_chord": 1, "voicing": "triad|seventh", "rhythm": "whole|half|quarter|arpeggio"}`
   and `"bassline": {"follow_chords_of": "Keys", "style": "root|root_fifth|walking"}`.
 
@@ -145,6 +148,7 @@ useful. Validate inputs and return actionable errors (never stack traces).
 | `list_garageband_projects` | Find `.band` packages (newest first) in ~/Music/GarageBand, ~/Music, ~/Desktop, ~/Documents and show tempo/key/meter/track count from their metadata. |
 | `describe_garageband_project` | Read the project's metadata plist (`Alternatives/000/MetaData.plist`, keys `BeatsPerMinute`, `SongKey`, `SongGenderKey`, `SongSignatureNumerator/Denominator`, `NumberOfTracks`, `SampleRate`, `AudioFiles`; fall back to older locations). Read-only; never parse or write `ProjectData`. |
 | `add_part_to_project` | Add a part to an EXISTING project by recording it live: open the `.band`, Option-Command-S (new software instrument track), Return, R, wait for the count-in (`count_in_bars`, default 1), stream the notes over IAC at the project's tempo, Space to stop, optional Command-S. Check the MIDI port before touching GarageBand; report each step; tell the user Undo removes it and Time Quantize fixes small latency. |
+| `list_library` / `get_library_song` / `compose_from_library` | A built-in library of song specs (JSON files packaged with the module, each with `source`, `license` and `tags` fields kept out of the spec). Only public-domain melodies (traditional tunes, composers who died long ago) in new arrangements, and original CC0 tracks; never copyrighted songs. Test that every entry composes and that its melodies stay in key. |
 | `bridge_status` | Report OS, whether GarageBand is installed/running, rtmidi availability, IAC ports found, output folder. Claude should call this first. |
 
 Also expose an MCP **prompt** named `songwriting_session` that tells Claude the

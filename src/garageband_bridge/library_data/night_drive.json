@@ -1,0 +1,15 @@
+{
+  "title": "Night Drive",
+  "source": "Original composition by garageband-bridge. Free to use (CC0).",
+  "license": "CC0-1.0",
+  "tags": ["original", "synthwave", "driving"],
+  "tempo": 92,
+  "time_signature": [4, 4],
+  "key": "A minor",
+  "tracks": [
+    {"name": "Keys", "instrument": "electric_piano", "chords": {"progression": "i VI III VII", "voicing": "seventh", "rhythm": "half", "repeat": 2}},
+    {"name": "Bass", "instrument": "synth_bass", "bassline": {"follow_chords_of": "Keys", "style": "root_fifth"}},
+    {"name": "Lead", "instrument": "lead", "melody": "E5:1.5:84 D5:0.5 C5:2 | A4:1 C5:1 E5:2 | G5:1.5:96 E5:0.5 D5:2 | B4:1 D5:1 E5:2"},
+    {"name": "Drums", "drums": true, "pattern": {"kick": "x.....x.x.......", "snare": "....X.......X...", "hihat": "x.x.x.x.x.x.x.xx"}, "bars": 8}
+  ]
+}

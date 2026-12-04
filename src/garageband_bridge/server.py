@@ -22,7 +22,7 @@ import mido
 from mcp.server.fastmcp import FastMCP
 from mcp.types import CallToolResult, TextContent
 
-from . import __version__, band, live, theory
+from . import __version__, band, library, live, theory
 from .composer import DRUM_MAP, INSTRUMENTS, SpecError, compose, midi_bytes
 from .garageband import TRANSPORT_ACTIONS, GarageBand
 
@@ -90,7 +90,7 @@ def guarded(fn: Callable[[], CallToolResult]) -> CallToolResult:
     """Run a tool body, turning every exception into a readable error (never a traceback)."""
     try:
         return fn()
-    except (BridgeError, SpecError, theory.TheoryError, live.LiveMidiError, band.BandError) as e:
+    except (BridgeError, SpecError, theory.TheoryError, live.LiveMidiError, band.BandError, library.LibraryError) as e:
         return fail(str(e))
     except Exception as e:  # pragma: no cover - last resort
         log.exception("unexpected error")
@@ -207,6 +207,8 @@ Song spec (JSON object):
   title, tempo (BPM, quarter notes), time_signature [4,4], key ("A minor", "C major", "D dorian"),
   tracks: list of
     {name, instrument, channel?, notes: [{pitch: "C4"|60, start: beats, duration: beats, velocity: 1-127}]}
+    {name, instrument, melody: "E4:1 E4:1 F4:1 G4:1 r:1 C5+E5:2", melody_start?: 0, melody_repeat?: 1}
+       (compact: PITCH:BEATS[:VELOCITY] tokens one after another, r = rest, + = chord, | ignored)
     {name, drums: true, pattern: {kick: "x...x...x...x...", snare: "....X.......X..."}, bars?, steps_per_beat?: 4}
        (x = hit, X = accent, . = rest; 16 steps = one 4/4 bar; without 'bars' the pattern fills the song)
     {name, instrument, chords: {progression: "i VI III VII" | "Am F C G", bars_per_chord: 1,
@@ -428,6 +430,53 @@ def build_server(
 
         return guarded(body)
 
+    # -------------------------------------------------------------- library
+    @mcp.tool()
+    def list_library(tag: str | None = None) -> CallToolResult:
+        """List the built-in song library: public-domain melodies (traditional tunes, classical
+        works) in new arrangements, and original CC0 tracks free to use in videos. Optional tag
+        filter, e.g. 'classical', 'traditional', 'original', 'lofi', 'vlog'."""
+
+        def body() -> CallToolResult:
+            songs = library.load_all()
+            if tag:
+                songs = [s for s in songs if tag.lower() in [t.lower() for t in s.tags]]
+            if not songs:
+                return ok(f"No library songs tagged '{tag}'.", {"songs": []})
+            return ok("\n".join(s.line() for s in songs),
+                      {"songs": [{"id": s.id, "title": s.title, "license": s.license, "tags": s.tags, "source": s.source} for s in songs]})
+
+        return guarded(body)
+
+    @mcp.tool()
+    def get_library_song(song_id: str) -> CallToolResult:
+        """Return a library song's full spec (to study it, or to change it and pass it to create_midi_file)."""
+
+        def body() -> CallToolResult:
+            s = library.find(song_id)
+            return ok(json.dumps(s.spec, indent=1), {"id": s.id, "source": s.source, "license": s.license, "spec": s.spec})
+
+        return guarded(body)
+
+    @mcp.tool()
+    def compose_from_library(song_id: str, open_in_garageband: bool = False, tempo: float | None = None) -> CallToolResult:
+        """Write a library song to a .mid file (optionally overriding its tempo) and optionally open it in GarageBand."""
+
+        def body() -> CallToolResult:
+            s = library.find(song_id)
+            spec = dict(s.spec)
+            if tempo is not None:
+                spec["tempo"] = tempo
+            text, data = _create(spec, None)
+            data.update(source=s.source, license=s.license)
+            text += f"\nSource: {s.source} License: {s.license}."
+            if open_in_garageband:
+                o = gb.open_file(data["path"])
+                return (ok if o.ok else fail)(text + "\n" + o.message, data)
+            return ok(text, data)
+
+        return guarded(body)
+
     # -------------------------------------------------------------- existing projects
     @mcp.tool()
     def list_garageband_projects(folder: str | None = None) -> CallToolResult:
@@ -573,6 +622,8 @@ Workflow:
 1. Call `bridge_status` first. If it isn't macOS or GarageBand is missing, still write .mid files and tell me where they are.
 2. Sketch with `music_theory`: check the key's scale and your chord progression (roman numerals or chord symbols) before writing notes.
 3. Write a song spec (title, tempo, time_signature, key, tracks with notes / drum patterns / chords / bassline helpers). Name tracks clearly: GarageBand shows the track NAME; it picks its own instrument sounds, the GM instrument is only a hint.
+   For melodies use the compact `melody` string (PITCH:BEATS tokens) instead of long note lists.
+   For ready-made, copyright-free music, `list_library` and `compose_from_library`.
 4. Call `compose_and_open` (or `create_midi_file` then `open_in_garageband`). Summarise what you wrote: bars, tempo, key, tracks.
 5. Iterate on my feedback by changing the spec and generating a NEW file. GarageBand opens each file as a new project, so if I want to keep my own recordings tell me to drag the new .mid (or individual regions) into my existing project instead.
 6. To audition ideas live, call `list_midi_outputs`, then `play_notes` (needs the IAC Driver; it plays on my selected track). Ask before using `garageband_transport`; it needs Accessibility permission.
@@ -611,6 +662,25 @@ def run_demo(song_path: str | None, open_it: bool, gb: GarageBand | None = None)
     return 0
 
 
+def run_library(song_id: str | None, open_it: bool, gb: GarageBand | None = None) -> int:
+    if not song_id:
+        for s in library.load_all():
+            print(s.line())
+        return 0
+    gb = gb or GarageBand()
+    try:
+        s = library.find(song_id)
+        result = compose(s.spec)
+        out = write_new_file(output_dir(), safe_stem(result.title), midi_bytes(result.midi))
+    except (library.LibraryError, SpecError, OSError) as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 1
+    print(f"Wrote {out} ({result.bars} bars, {result.duration_seconds:.1f}s). {s.source}")
+    if open_it:
+        print(gb.open_file(out).message)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="garageband-bridge", description="MCP server bridging Claude and GarageBand.")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -619,8 +689,13 @@ def main(argv: list[str] | None = None) -> int:
     demo = sub.add_parser("demo", help="write the demo song to a .mid (and open it in GarageBand on a Mac)")
     demo.add_argument("song", nargs="?", help="song spec JSON file (default: examples/demo_song.json)")
     demo.add_argument("--no-open", action="store_true", help="don't open GarageBand")
+    lib = sub.add_parser("library", help="list the built-in song library, or write one song to a .mid")
+    lib.add_argument("song", nargs="?", help="song id, e.g. ode_to_joy")
+    lib.add_argument("--no-open", action="store_true", help="don't open GarageBand")
     args = parser.parse_args(argv)
 
+    if args.command == "library":
+        return run_library(args.song, open_it=not args.no_open)
     if args.command == "demo":
         return run_demo(args.song, open_it=not args.no_open)
 
