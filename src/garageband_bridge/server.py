@@ -1,0 +1,535 @@
+"""MCP server: a thin layer of tools over theory / composer / live / garageband.
+
+Run ``garageband-bridge`` for the stdio server, or ``garageband-bridge demo`` to
+write the example song to a .mid file (and open it in GarageBand on a Mac).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import platform
+import re
+import sys
+import time
+from pathlib import Path
+from typing import Any, Callable
+
+import anyio
+import mido
+from mcp.server.fastmcp import FastMCP
+from mcp.types import CallToolResult, TextContent
+
+from . import __version__, live, theory
+from .composer import DRUM_MAP, INSTRUMENTS, SpecError, compose, midi_bytes
+from .garageband import TRANSPORT_ACTIONS, GarageBand
+
+log = logging.getLogger("garageband_bridge")
+
+DEFAULT_OUTPUT_DIR = "~/Music/Claude Sketches"
+OUTPUT_ENV = "GB_BRIDGE_OUTPUT_DIR"
+
+
+class BridgeError(Exception):
+    """Errors whose message is shown to the user as-is."""
+
+
+# ----------------------------------------------------------------------------- helpers
+
+
+def output_dir() -> Path:
+    return Path(os.environ.get(OUTPUT_ENV) or DEFAULT_OUTPUT_DIR).expanduser()
+
+
+_UNSAFE = re.compile(r'[\\/:*?"<>|\x00-\x1f]+')
+
+
+def safe_stem(name: str) -> str:
+    if name.lower().endswith((".mid", ".midi")):
+        name = name.rsplit(".", 1)[0]
+    stem = _UNSAFE.sub("-", name).strip(" .-")
+    stem = re.sub(r"\s+", " ", stem)
+    return stem[:100] or "Untitled Sketch"
+
+
+def unique_path(directory: Path, stem: str, suffix: str = ".mid") -> Path:
+    """``dir/stem.mid``, or ``stem-2.mid``, ``stem-3.mid``... if taken."""
+    candidate = directory / f"{stem}{suffix}"
+    n = 2
+    while candidate.exists():
+        candidate = directory / f"{stem}-{n}{suffix}"
+        n += 1
+    return candidate
+
+
+def write_new_file(directory: Path, stem: str, data: bytes) -> Path:
+    """Write ``data`` to a fresh file; never overwrites (exclusive create, retries on races)."""
+    directory.mkdir(parents=True, exist_ok=True)
+    for _ in range(1000):
+        path = unique_path(directory, stem)
+        try:
+            with open(path, "xb") as f:
+                f.write(data)
+            return path
+        except FileExistsError:
+            continue
+    raise BridgeError(f"Couldn't find a free file name for '{stem}' in {directory}.")
+
+
+def ok(text: str, data: dict[str, Any] | None = None) -> CallToolResult:
+    return CallToolResult(content=[TextContent(type="text", text=text)], structuredContent=data, isError=False)
+
+
+def fail(text: str, data: dict[str, Any] | None = None) -> CallToolResult:
+    return CallToolResult(content=[TextContent(type="text", text=text)], structuredContent=data, isError=True)
+
+
+def guarded(fn: Callable[[], CallToolResult]) -> CallToolResult:
+    """Run a tool body, turning every exception into a readable error (never a traceback)."""
+    try:
+        return fn()
+    except (BridgeError, SpecError, theory.TheoryError, live.LiveMidiError) as e:
+        return fail(str(e))
+    except Exception as e:  # pragma: no cover - last resort
+        log.exception("unexpected error")
+        return fail(f"Unexpected error ({type(e).__name__}): {e}")
+
+
+def load_song(song: dict[str, Any] | str) -> dict[str, Any]:
+    if isinstance(song, str):
+        try:
+            song = json.loads(song)
+        except json.JSONDecodeError as e:
+            raise BridgeError(f"The song spec isn't valid JSON: {e}") from None
+    if not isinstance(song, dict):
+        raise BridgeError("The song spec must be a JSON object with a 'tracks' list.")
+    return song
+
+
+def resolve_midi_path(path: str) -> Path:
+    p = Path(path).expanduser()
+    if not p.exists() and not p.is_absolute():
+        alt = output_dir() / p
+        if alt.exists():
+            p = alt
+    if not p.exists():
+        raise BridgeError(f"File not found: {p}. (Relative names are also looked up in {output_dir()}.)")
+    if p.is_dir():
+        raise BridgeError(f"{p} is a folder, not a .mid file.")
+    return p.resolve()
+
+
+def describe_midi(path: Path) -> tuple[str, dict[str, Any]]:
+    try:
+        mf = mido.MidiFile(str(path))
+    except Exception as e:
+        raise BridgeError(f"Couldn't read '{path.name}' as a standard MIDI file: {e}") from None
+    tempos: list[float] = []
+    time_sigs: list[list[int]] = []
+    keys: list[str] = []
+    tracks = []
+    max_tick = 0
+    for i, tr in enumerate(mf.tracks):
+        tick = 0
+        name = None
+        notes = 0
+        pitches: list[int] = []
+        channels: set[int] = set()
+        programs: set[int] = set()
+        for msg in tr:
+            tick += msg.time
+            if msg.type == "track_name" and name is None:
+                name = msg.name
+            elif msg.type == "set_tempo":
+                tempos.append(round(mido.tempo2bpm(msg.tempo), 2))
+            elif msg.type == "time_signature":
+                time_sigs.append([msg.numerator, msg.denominator])
+            elif msg.type == "key_signature":
+                keys.append(msg.key)
+            elif msg.type == "note_on" and msg.velocity > 0:
+                notes += 1
+                pitches.append(msg.note)
+                channels.add(msg.channel)
+            elif msg.type == "program_change":
+                programs.add(msg.program)
+        max_tick = max(max_tick, tick)
+        tracks.append(
+            {
+                "index": i,
+                "name": name or f"Track {i}",
+                "notes": notes,
+                "channels": sorted(channels),
+                "programs": sorted(programs),
+                "drums": 9 in channels,
+                "lowest": theory.midi_to_name(min(pitches)) if pitches else None,
+                "highest": theory.midi_to_name(max(pitches)) if pitches else None,
+            }
+        )
+    num, den = time_sigs[0] if time_sigs else [4, 4]
+    beats = max_tick / mf.ticks_per_beat
+    bars = beats / (num * 4 / den)
+    data = {
+        "path": str(path),
+        "type": mf.type,
+        "ticks_per_beat": mf.ticks_per_beat,
+        "tempo_bpm": tempos[0] if tempos else 120.0,
+        "tempo_changes": len(tempos),
+        "time_signature": [num, den],
+        "key_signature": keys[0] if keys else None,
+        "length_seconds": round(mf.length, 2) if mf.type != 2 else None,
+        "beats": round(beats, 3),
+        "bars": round(bars, 2),
+        "total_notes": sum(t["notes"] for t in tracks),
+        "tracks": tracks,
+    }
+    lines = [
+        f"{path.name}: MIDI type {mf.type}, {data['tempo_bpm']:g} BPM"
+        + (f" ({len(tempos)} tempo changes)" if len(tempos) > 1 else "")
+        + f", {num}/{den}"
+        + (f", key {data['key_signature']}" if data["key_signature"] else "")
+        + f", {data['bars']:g} bars, {data['length_seconds']}s, {data['total_notes']} notes",
+    ]
+    for t in tracks:
+        if t["notes"]:
+            rng = f"{t['lowest']}-{t['highest']}"
+            kind = "drums" if t["drums"] else f"ch {','.join(str(c) for c in t['channels'])}"
+            prog = f", program {','.join(map(str, t['programs']))}" if t["programs"] else ""
+            lines.append(f"  [{t['index']}] {t['name']}: {t['notes']} notes, {rng} ({kind}{prog})")
+        else:
+            lines.append(f"  [{t['index']}] {t['name']}: no notes (meta/conductor track)")
+    return "\n".join(lines), data
+
+
+SONG_SPEC_HELP = """\
+Song spec (JSON object):
+  title, tempo (BPM, quarter notes), time_signature [4,4], key ("A minor", "C major", "D dorian"),
+  tracks: list of
+    {name, instrument, channel?, notes: [{pitch: "C4"|60, start: beats, duration: beats, velocity: 1-127}]}
+    {name, drums: true, pattern: {kick: "x...x...x...x...", snare: "....X.......X..."}, bars?, steps_per_beat?: 4}
+       (x = hit, X = accent, . = rest; 16 steps = one 4/4 bar; without 'bars' the pattern fills the song)
+    {name, instrument, chords: {progression: "i VI III VII" | "Am F C G", bars_per_chord: 1,
+       voicing: "triad"|"seventh"|"as_written", rhythm: "whole"|"half"|"quarter"|"eighth"|"arpeggio",
+       octave: 3, repeat: 1, start: 0}}
+    {name, instrument, bassline: {follow_chords_of: "<chord track name>", style: "root"|"root_fifth"|"walking", octave: 2}}
+Times are in beats (quarter notes), floats allowed. C4 = middle C = 60.
+Instruments (General MIDI hint only - GarageBand picks its own sound; the track NAME is what you see):
+  """ + ", ".join(INSTRUMENTS) + """
+Drums: """ + ", ".join(DRUM_MAP)
+
+
+# ----------------------------------------------------------------------------- server
+
+
+def build_server(
+    gb: GarageBand | None = None,
+    live_backend: live.BackendFactory | None = None,
+    sleep: Callable[[float], None] | None = None,
+) -> FastMCP:
+    """Create the MCP server. Tests inject a fake GarageBand runner and MIDI backend."""
+    gb = gb or GarageBand()
+    sleep_fn = sleep or time.sleep
+
+    mcp = FastMCP(
+        "garageband-bridge",
+        instructions=(
+            "Compose music as MIDI for Apple GarageBand and play ideas live over the macOS IAC bus. "
+            "Call bridge_status first. GarageBand has no API: files are imported as new projects, "
+            "and live notes play whichever software-instrument track the user has selected."
+        ),
+    )
+
+    # -------------------------------------------------------------- music_theory
+    @mcp.tool()
+    def music_theory(
+        key: str | None = None,
+        progression: str | None = None,
+        scale: str | None = None,
+        notes: list[str | int] | None = None,
+        octave: int = 4,
+    ) -> CallToolResult:
+        """Check musical ideas. Give any of:
+        - key (e.g. "A minor", "Eb major", "D dorian") -> the scale's notes and MIDI numbers
+          (scale overrides the key's scale, e.g. key="A", scale="minor_pentatonic");
+        - progression as roman numerals ("i VI III VII", needs key) or chord symbols ("Am F C G")
+          -> each chord's notes and MIDI numbers (root in octave 3);
+        - notes (["C4", "F#3", 60]) -> MIDI numbers / names. C4 = middle C = 60.
+        """
+
+        def body() -> CallToolResult:
+            if not any([key, progression, notes]):
+                raise BridgeError("Give a key, a progression and/or notes. Example: key='A minor', progression='i VI III VII'.")
+            lines: list[str] = []
+            data: dict[str, Any] = {}
+            k = None
+            if key:
+                k = theory.parse_key(f"{key} {scale}" if scale else key)
+                pitches = theory.scale_pitches(k, octave)
+                names = [theory.midi_to_name(p, k.prefer_flats) for p in pitches]
+                data["key"] = {"name": k.name(), "notes": names, "midi": pitches}
+                lines.append(f"{k.name()}: {' '.join(names)}  (MIDI {' '.join(map(str, pitches))})")
+            if progression:
+                chords = theory.parse_progression(progression, k)
+                out = []
+                for c in chords:
+                    ps = c.pitches(3)
+                    names = [theory.midi_to_name(p, c.prefer_flats) for p in ps]
+                    out.append({"input": c.source, "chord": c.symbol, "notes": names, "midi": ps})
+                    lines.append(f"{c.source:>6} = {c.symbol:<7} {' '.join(names)}  (MIDI {' '.join(map(str, ps))})")
+                data["progression"] = out
+            if notes:
+                conv = [{"input": n, "midi": theory.parse_note(n), "name": theory.midi_to_name(theory.parse_note(n))} for n in notes]
+                data["notes"] = conv
+                lines.append("Notes: " + ", ".join(f"{c['input']}={c['midi']} ({c['name']})" for c in conv))
+            return ok("\n".join(lines), data)
+
+        return guarded(body)
+
+    # -------------------------------------------------------------- files
+    def _create(song: dict[str, Any] | str, filename: str | None) -> tuple[str, dict[str, Any]]:
+        spec = load_song(song)
+        result = compose(spec)
+        stem = safe_stem(filename or result.title)
+        path = write_new_file(output_dir(), stem, midi_bytes(result.midi))
+        summary = result.summary()
+        summary["path"] = str(path)
+        lines = [
+            f"Saved {path}",
+            f"'{result.title}': {result.bars} bars, {result.duration_seconds:.1f}s at {result.tempo:g} BPM "
+            f"{result.time_signature[0]}/{result.time_signature[1]}" + (f", {result.key}" if result.key else ""),
+        ]
+        for t in result.tracks:
+            what = "drums" if t.drums else f"{t.instrument} (GM {t.program}), ch {t.channel}"
+            rng = f" {t.lowest}-{t.highest}" if t.lowest else ""
+            lines.append(f"  - {t.name}: {t.note_count} notes{rng}, {what}")
+        lines += [f"Warning: {w}" for w in result.warnings]
+        return "\n".join(lines), summary
+
+    @mcp.tool(description="Write a song spec to a standard MIDI file (.mid) in the output folder.\n\n" + SONG_SPEC_HELP)
+    def create_midi_file(song: dict[str, Any] | str, filename: str | None = None) -> CallToolResult:
+        def body() -> CallToolResult:
+            text, data = _create(song, filename)
+            return ok(text, data)
+
+        return guarded(body)
+
+    @mcp.tool()
+    def describe_midi_file(path: str) -> CallToolResult:
+        """Summarise any .mid file: tracks, note counts, pitch ranges, tempo, time signature, length.
+        Relative names are looked up in the output folder too."""
+        return guarded(lambda: ok(*describe_midi(resolve_midi_path(path))))
+
+    @mcp.tool()
+    def open_in_garageband(path: str) -> CallToolResult:
+        """Open a .mid file in GarageBand (macOS only). GarageBand imports it as a NEW project with one
+        software-instrument track per MIDI track. To add tracks to an existing project the user
+        should drag the .mid file onto the track area instead."""
+
+        def body() -> CallToolResult:
+            o = gb.open_file(resolve_midi_path(path))
+            return (ok if o.ok else fail)(o.message, o.data)
+
+        return guarded(body)
+
+    @mcp.tool(description="Create a .mid from a song spec and open it in GarageBand (macOS). "
+              "On other systems the file is still written.\n\n" + SONG_SPEC_HELP)
+    def compose_and_open(song: dict[str, Any] | str, filename: str | None = None) -> CallToolResult:
+        def body() -> CallToolResult:
+            text, data = _create(song, filename)
+            o = gb.open_file(data["path"])
+            data["opened"] = o.ok
+            data["open_message"] = o.message
+            return ok(f"{text}\n{o.message}", data)  # the file exists either way, so not an error
+
+        return guarded(body)
+
+    # -------------------------------------------------------------- live MIDI
+    @mcp.tool()
+    def list_midi_outputs() -> CallToolResult:
+        """List MIDI output ports (IAC buses highlighted) and explain how to enable the IAC Driver if missing."""
+
+        def body() -> CallToolResult:
+            try:
+                ports = live.list_ports(live_backend)
+            except live.LiveMidiError as e:
+                return fail(str(e), {"rtmidi": False, "ports": []})
+            iac = live.iac_ports(ports)
+            lines = ["MIDI outputs:" if ports else "No MIDI output ports found."]
+            lines += [f"  {'* ' if p in iac else '  '}{p}{'  (IAC - used by default)' if p == (iac[0] if iac else None) else ''}" for p in ports]
+            if not iac:
+                lines.append(live.IAC_HELP)
+            return ok("\n".join(lines), {"rtmidi": True, "ports": ports, "iac_ports": iac})
+
+        return guarded(body)
+
+    @mcp.tool()
+    async def play_notes(
+        notes: list[dict[str, Any]],
+        tempo: float = 120,
+        port: str | None = None,
+        channel: int = 0,
+        time_signature: list[int] | None = None,
+    ) -> CallToolResult:
+        """Play notes live into GarageBand through the IAC bus (or another port by name).
+        notes: [{"pitch": "C4"|60, "start": beats, "duration": beats, "velocity": 1-127}] - the same note
+        objects as a song track; chords = several notes with the same start. GarageBand plays them on the
+        currently selected software-instrument track (and records them if the user pressed Record).
+        Max 64 bars; all-notes-off is always sent at the end. Blocks until playback finishes."""
+
+        def body() -> CallToolResult:
+            ts = time_signature or [4, 4]
+            if len(ts) != 2 or ts[0] < 1 or ts[1] not in (1, 2, 4, 8, 16, 32):
+                raise BridgeError("time_signature must look like [4, 4].")
+            events, bars = live.notes_to_events(notes, tempo, channel, ts[0] * 4 / ts[1])
+            rep = live.perform(events, port, live_backend, sleep=sleep_fn)
+            return ok(
+                f"Played {rep.notes} notes ({bars:.2f} bars at {tempo:g} BPM) on '{rep.port}' in {rep.seconds:.1f}s. All notes off sent.",
+                rep.__dict__ | {"bars": round(bars, 3)},
+            )
+
+        return await anyio.to_thread.run_sync(guarded, body)
+
+    @mcp.tool()
+    async def play_midi_file(path: str, port: str | None = None) -> CallToolResult:
+        """Stream an existing .mid file to a MIDI port (default: first IAC port) in real time.
+        All channels are sent; GarageBand plays everything on the selected track. Max 64 bars.
+        Blocks until playback finishes."""
+
+        def body() -> CallToolResult:
+            p = resolve_midi_path(path)
+            events, bars, info = live.midi_file_to_events(str(p))
+            rep = live.perform(events, port, live_backend, sleep=sleep_fn)
+            return ok(
+                f"Played '{p.name}' ({bars:.2f} bars, {rep.notes} notes) on '{rep.port}' in {rep.seconds:.1f}s. All notes off sent.",
+                rep.__dict__ | info | {"bars": round(bars, 3)},
+            )
+
+        return await anyio.to_thread.run_sync(guarded, body)
+
+    # -------------------------------------------------------------- GarageBand UI
+    @mcp.tool()
+    def garageband_transport(action: str) -> CallToolResult:
+        """Optional UI scripting of GarageBand (macOS): action = "activate", "play_stop" (Space),
+        "record" (R) or "go_to_start" (Return). Keystrokes need Accessibility permission for the app
+        running this bridge; if it is missing the error says exactly what to enable. Fragile by nature:
+        prefer asking the user to press the buttons when in doubt."""
+
+        def body() -> CallToolResult:
+            o = gb.transport(action)
+            return (ok if o.ok else fail)(o.message, o.data or None)
+
+        return guarded(body)
+
+    # -------------------------------------------------------------- status
+    @mcp.tool()
+    def bridge_status() -> CallToolResult:
+        """Call this first. Reports OS, whether GarageBand is installed/running, live-MIDI availability,
+        IAC ports and the output folder."""
+
+        def body() -> CallToolResult:
+            st = gb.status()
+            data: dict[str, Any] = {
+                "version": __version__,
+                "os": f"{platform.system()} {platform.release()}",
+                "macos": st["macos"],
+                "garageband_installed": st["installed"],
+                "garageband_path": st["app_path"],
+                "garageband_running": st["running"],
+                "output_dir": str(output_dir()),
+                "transport_actions": list(TRANSPORT_ACTIONS),
+            }
+            try:
+                ports = live.list_ports(live_backend)
+                data.update(rtmidi=True, midi_ports=ports, iac_ports=live.iac_ports(ports))
+            except live.LiveMidiError as e:
+                data.update(rtmidi=False, midi_ports=[], iac_ports=[], rtmidi_message=str(e))
+            lines = [
+                f"OS: {data['os']}" + ("" if st["macos"] else " (not macOS: files only; open them on a Mac)"),
+                "GarageBand: "
+                + (
+                    "n/a"
+                    if not st["macos"]
+                    else (f"installed at {st['app_path']}, {'running' if st['running'] else 'not running'}" if st["installed"] else "NOT installed (free in the Mac App Store)")
+                ),
+                "Live MIDI: "
+                + (
+                    (f"IAC ports: {', '.join(data['iac_ports'])}" if data["iac_ports"] else "no IAC port. " + live.IAC_HELP)
+                    if data["rtmidi"]
+                    else data["rtmidi_message"]
+                ),
+                f"Output folder: {data['output_dir']}",
+            ]
+            return ok("\n".join(lines), data)
+
+        return guarded(body)
+
+    # -------------------------------------------------------------- prompt
+    @mcp.prompt()
+    def songwriting_session(idea: str = "") -> str:
+        """Workflow for writing a song with the user and getting it into GarageBand."""
+        return f"""You are co-writing music with me and delivering it into Apple GarageBand through the garageband-bridge tools.
+{f'My idea: {idea}' if idea else ''}
+Workflow:
+1. Call `bridge_status` first. If it isn't macOS or GarageBand is missing, still write .mid files and tell me where they are.
+2. Sketch with `music_theory`: check the key's scale and your chord progression (roman numerals or chord symbols) before writing notes.
+3. Write a song spec (title, tempo, time_signature, key, tracks with notes / drum patterns / chords / bassline helpers). Name tracks clearly: GarageBand shows the track NAME; it picks its own instrument sounds, the GM instrument is only a hint.
+4. Call `compose_and_open` (or `create_midi_file` then `open_in_garageband`). Summarise what you wrote: bars, tempo, key, tracks.
+5. Iterate on my feedback by changing the spec and generating a NEW file. GarageBand opens each file as a new project, so if I want to keep my own recordings tell me to drag the new .mid (or individual regions) into my existing project instead.
+6. To audition ideas live, call `list_midi_outputs`, then `play_notes` (needs the IAC Driver; it plays on my selected track). Ask before using `garageband_transport`; it needs Accessibility permission.
+Never claim you can read or edit a .band project: that format is undocumented."""
+
+    return mcp
+
+
+# ----------------------------------------------------------------------------- CLI
+
+
+def find_demo_song() -> Path:
+    here = Path(__file__).resolve()
+    for candidate in (here.parents[2] / "examples" / "demo_song.json", here.parent / "demo_song.json"):
+        if candidate.exists():
+            return candidate
+    raise BridgeError("Couldn't find examples/demo_song.json.")
+
+
+def run_demo(song_path: str | None, open_it: bool, gb: GarageBand | None = None) -> int:
+    gb = gb or GarageBand()
+    try:
+        path = Path(song_path) if song_path else find_demo_song()
+        spec = json.loads(path.read_text())
+        result = compose(spec)
+        out = write_new_file(output_dir(), safe_stem(result.title), midi_bytes(result.midi))
+    except (BridgeError, SpecError, OSError, json.JSONDecodeError) as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 1
+    print(f"Wrote {out}")
+    print(f"'{result.title}': {result.bars} bars, {result.duration_seconds:.1f}s, tracks: "
+          + ", ".join(f"{t.name} ({t.note_count} notes)" for t in result.tracks))
+    if open_it:
+        o = gb.open_file(out)
+        print(o.message)
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="garageband-bridge", description="MCP server bridging Claude and GarageBand.")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    sub = parser.add_subparsers(dest="command")
+    sub.add_parser("serve", help="run the MCP server over stdio (default)")
+    demo = sub.add_parser("demo", help="write the demo song to a .mid (and open it in GarageBand on a Mac)")
+    demo.add_argument("song", nargs="?", help="song spec JSON file (default: examples/demo_song.json)")
+    demo.add_argument("--no-open", action="store_true", help="don't open GarageBand")
+    args = parser.parse_args(argv)
+
+    if args.command == "demo":
+        return run_demo(args.song, open_it=not args.no_open)
+
+    # stdout is the MCP channel: logs must go to stderr.
+    logging.basicConfig(level=logging.WARNING, stream=sys.stderr)
+    build_server().run("stdio")
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    sys.exit(main())

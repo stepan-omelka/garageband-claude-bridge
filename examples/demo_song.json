@@ -1,0 +1,52 @@
+{
+  "title": "Night Drive",
+  "tempo": 92,
+  "time_signature": [4, 4],
+  "key": "A minor",
+  "tracks": [
+    {
+      "name": "Keys",
+      "instrument": "electric_piano",
+      "chords": {
+        "progression": "i VI III VII",
+        "bars_per_chord": 1,
+        "voicing": "seventh",
+        "rhythm": "half",
+        "repeat": 2
+      }
+    },
+    {
+      "name": "Bass",
+      "instrument": "synth_bass",
+      "bassline": {"follow_chords_of": "Keys", "style": "root_fifth"}
+    },
+    {
+      "name": "Lead",
+      "instrument": "lead",
+      "notes": [
+        {"pitch": "E5", "start": 0, "duration": 1.5, "velocity": 84},
+        {"pitch": "D5", "start": 1.5, "duration": 0.5},
+        {"pitch": "C5", "start": 2, "duration": 2},
+        {"pitch": "A4", "start": 4, "duration": 1},
+        {"pitch": "C5", "start": 5, "duration": 1},
+        {"pitch": "E5", "start": 6, "duration": 2},
+        {"pitch": "G5", "start": 8, "duration": 1.5, "velocity": 96},
+        {"pitch": "E5", "start": 9.5, "duration": 0.5},
+        {"pitch": "D5", "start": 10, "duration": 2},
+        {"pitch": "B4", "start": 12, "duration": 1},
+        {"pitch": "D5", "start": 13, "duration": 1},
+        {"pitch": "E5", "start": 14, "duration": 2}
+      ]
+    },
+    {
+      "name": "Drums",
+      "drums": true,
+      "pattern": {
+        "kick":  "x.....x.x.......",
+        "snare": "....X.......X...",
+        "hihat": "x.x.x.x.x.x.x.xx"
+      },
+      "bars": 8
+    }
+  ]
+}

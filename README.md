@@ -1,0 +1,214 @@
+# garageband-bridge
+
+Let Claude write music for you and get it straight into **GarageBand** on your Mac,
+or play musical ideas live into the track you have selected.
+
+It is a small "MCP server": a helper program that Claude Desktop or Claude Code
+starts in the background, giving Claude a few extra tools (write a MIDI file,
+open it in GarageBand, play notes, and so on).
+
+---
+
+## 1. What it can and can't do
+
+**It can:**
+
+- Turn Claude's musical ideas (chords, melodies, bass lines, drum patterns) into a
+  standard MIDI file (`.mid`) saved in `~/Music/Claude Sketches/`.
+- Open that file in GarageBand, which turns it into a **new project** with one
+  software-instrument track per part (Keys, Bass, Drums...).
+- Play notes and chords **live** into GarageBand through the Mac's built-in virtual
+  MIDI cable (the "IAC Driver"). They sound on whichever software-instrument track
+  you have selected, and GarageBand records them if you press Record.
+- Read any `.mid` file and tell Claude what is in it (tracks, notes, tempo, length).
+- Optionally press GarageBand's Play/Stop, Record and Go-to-start keys for you
+  (needs a one-time permission, see below).
+
+**It can't** (because GarageBand doesn't allow it, not because nobody tried):
+
+- **Read or change your `.band` projects.** Apple doesn't document that format, so
+  Claude can't see what you have recorded. To share a part with Claude, it has to be a
+  `.mid` file from somewhere else (note: GarageBand's *File > Export* makes audio,
+  not MIDI).
+- **Add tracks to the project you have open.** Opening a `.mid` always makes a new
+  project. To add Claude's parts to your existing song, drag the `.mid` file from
+  Finder onto the empty area below your tracks.
+- **Pick GarageBand's sounds.** GarageBand chooses its own instruments when it imports a
+  MIDI file. The instrument Claude picks is only a hint; the **track names** are what
+  you will see. Change the sound in GarageBand's Library as usual.
+- **Mix, add effects, or export audio.** That is all still you, in GarageBand.
+- **Control GarageBand reliably.** The Play/Record buttons work by pretending to press
+  keys. If GarageBand isn't in front, or a dialog is open, it can miss.
+
+It works on any computer for writing `.mid` files; opening GarageBand and live
+playing need a Mac.
+
+## 2. Install
+
+You need [uv](https://docs.astral.sh/uv/) (a tool that installs Python programs).
+In Terminal:
+
+```bash
+brew install uv            # or: curl -LsSf https://astral.sh/uv/install.sh | sh
+git clone <this repository's URL> garageband-bridge
+cd garageband-bridge
+uv sync
+```
+
+`uv sync` installs everything, including the live-MIDI library on a Mac.
+
+Test it without Claude:
+
+```bash
+uv run garageband-bridge demo
+```
+
+That writes `~/Music/Claude Sketches/Night Drive.mid` (8 bars: electric piano, synth
+bass, lead and drums in A minor) and opens it in GarageBand. Use `--no-open` to only
+write the file. To save files somewhere else, set `GB_BRIDGE_OUTPUT_DIR` (see the
+config snippet below).
+
+## 3. One-time Mac setup
+
+### Turn on the IAC Driver (for live playing)
+
+1. Open **Audio MIDI Setup** (Applications > Utilities, or search with Spotlight).
+2. In the menu bar choose **Window > Show MIDI Studio**.
+3. Double-click the red **IAC Driver** icon.
+4. Tick **Device is online**. Check that there is at least one port in the list
+   (usually "Bus 1"; click **+** if it is empty).
+5. Click **Apply** and close the window.
+
+GarageBand listens to every MIDI input, so you don't need to change anything in
+GarageBand.
+
+### Optional: allow Play/Record buttons (Accessibility)
+
+Only needed if you want Claude to press Play/Stop, Record or Go-to-start.
+
+1. Open **System Settings > Privacy & Security > Accessibility**.
+2. Turn on **Claude** (if you use Claude Desktop) or your terminal app such as
+   **Terminal** or **iTerm** (if you use Claude Code). Click **+** to add it if it is
+   not in the list.
+3. Quit and reopen that app.
+
+The first time, macOS may also ask whether the app may control "System Events" and
+"GarageBand": click **OK** (that's *Privacy & Security > Automation*).
+
+## 4. Connect it to Claude
+
+Find the full path of the folder you cloned: in Terminal, `cd` into it and run `pwd`.
+Below, replace `/ABSOLUTE/PATH` with that path.
+
+### Claude Desktop
+
+Open Claude Desktop > **Settings > Developer > Edit Config**. That opens
+`claude_desktop_config.json`. Make it look like this (keep any other servers you
+already have inside `"mcpServers"`):
+
+```json
+{
+  "mcpServers": {
+    "garageband": {
+      "command": "uv",
+      "args": ["--directory", "/ABSOLUTE/PATH", "run", "garageband-bridge"],
+      "env": {
+        "GB_BRIDGE_OUTPUT_DIR": "~/Music/Claude Sketches"
+      }
+    }
+  }
+}
+```
+
+The `env` part is optional. Save, then **quit Claude Desktop completely (Cmd-Q) and
+reopen it**. If Claude Desktop says it can't find `uv`, replace `"uv"` with its full
+path, which `which uv` prints in Terminal (often `/opt/homebrew/bin/uv`).
+
+### Claude Code
+
+```bash
+claude mcp add garageband -- uv --directory /ABSOLUTE/PATH run garageband-bridge
+```
+
+Then start `claude` and type `/mcp` to check that "garageband" is connected.
+
+## 5. Your first song (5 minutes)
+
+1. Open GarageBand once so it is set up (pick any empty project).
+2. In Claude, start with the built-in workflow: in Claude Desktop click the **+** /
+   attachment menu and choose the prompt **songwriting_session** from "garageband"; in
+   Claude Code type `/mcp__garageband__songwriting_session`. Or just ask:
+
+   > Write a 8-bar lo-fi progression in A minor with drums and bass and open it in GarageBand.
+
+   Claude checks the setup, works out the chords, writes the file and opens it. A new
+   GarageBand project appears with tracks named Keys, Bass, Drums...
+
+3. Press Space in GarageBand to listen. Change sounds in the Library on the left.
+4. Ask for changes. Each change makes a **new** file (`... -2.mid`, `-3.mid`; nothing
+   is ever overwritten) and a new GarageBand project:
+
+   > Make the drums busier in bars 5-8 and change the bass to a walking line.
+
+5. Try it live: in GarageBand select a software-instrument track (say, Electric
+   Piano), then:
+
+   > Play me that chord progression live on my selected track.
+
+   To keep what you hear, press Record (or ask Claude to, if you allowed
+   Accessibility) before asking Claude to play.
+
+More things to say:
+
+- "What notes are in a ii-V-I in Bb? Play it for me."
+- "Describe the MIDI file ~/Downloads/groove.mid and write a bass line that fits it."
+- "Give me a 4-bar drum fill at 140 BPM as its own file so I can drag it into my song."
+
+## 6. Troubleshooting
+
+**Claude says there's no IAC port / "No MIDI output ports".**
+Do the IAC Driver steps above; make sure *Device is online* is ticked and there is at
+least one bus. Then ask Claude to run `list_midi_outputs` again (no restart needed).
+If it mentions `python-rtmidi`, run `uv sync` again in the project folder.
+
+**GarageBand opens the file but it's silent.**
+- Press Space: imported projects don't start playing by themselves.
+- Check the track isn't muted and the master volume is up.
+- For **live** playing: select a *software instrument* track (green), not an audio
+  track (blue). Play a key on GarageBand's Musical Typing (Cmd-K) to check the track
+  makes sound.
+- If the drum track sounds like a piano, choose a drum kit for it in the Library;
+  GarageBand doesn't always pick one automatically.
+
+**"GarageBand isn't installed".** It's free in the Mac App Store. If you keep it
+somewhere other than /Applications, Spotlight must be able to find it.
+
+**Play/Record says "not allowed assistive access" (or -1719 / -25211).**
+Do the Accessibility steps above for the app Claude runs in (Claude, or your
+terminal), then quit and reopen that app. Claude's error message names the app.
+
+**"Not authorized to send Apple events" (-1743).** System Settings > Privacy &
+Security > Automation: allow the app to control *System Events* and *GarageBand*.
+
+**Nothing happens in Claude Desktop.** Check the JSON is valid (commas!), use the full
+path for `uv` and the folder, and fully quit/reopen Claude Desktop. Logs are in
+`~/Library/Logs/Claude/mcp-server-garageband.log`.
+
+**Stuck notes.** Every playback ends with "all notes off". If something still hangs,
+press Space twice in GarageBand.
+
+---
+
+### For the curious
+
+- Files are standard MIDI type 1, 480 ticks per beat; track 0 holds the title, tempo,
+  time signature and key; each part is its own track with its name and a General MIDI
+  program change. Drums use channel 10.
+- Live playback is limited to 64 bars per request.
+- The project pins Python 3.12 (`.python-version`) because the live-MIDI library
+  `python-rtmidi` only ships ready-made Mac builds up to Python 3.12; `uv` downloads
+  3.12 for you. With pipx, use `pipx install --python python3.12 .`.
+- Run the tests with `uv run pytest` (they work on Linux and without GarageBand).
+- The tools: `bridge_status`, `music_theory`, `create_midi_file`, `describe_midi_file`,
+  `open_in_garageband`, `compose_and_open`, `list_midi_outputs`, `play_notes`,
+  `play_midi_file`, `garageband_transport`, plus the `songwriting_session` prompt.
