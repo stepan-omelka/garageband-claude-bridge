@@ -196,6 +196,10 @@ uv run garageband-bridge library            # list the songs
 uv run garageband-bridge library ode_to_joy # write it to a .mid (and open it on a Mac)
 ```
 
+A much bigger generated collection (41 songs: 20 public-domain arrangements and 21
+CC0 originals) and the generator that builds it live in
+[`extras/songlib`](extras/songlib/README.md).
+
 Each song is a plain JSON file in `src/garageband_bridge/library_data/`. Adding one is
 a good first contribution (public-domain or your own music only).
 
