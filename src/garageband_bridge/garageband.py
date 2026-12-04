@@ -3,9 +3,14 @@
 GarageBand has no scripting dictionary or public API. What works:
 
 * ``open -a GarageBand song.mid`` - GarageBand imports the MIDI file as a new project.
+* ``open -a GarageBand project.band`` opens an existing project.
 * ``osascript`` can activate the app and, *only with Accessibility permission*, send
-  keystrokes (Space = play/stop, R = record, Return = go to start). That is UI
-  scripting: fragile, optional, and every failure is reported plainly.
+  keystrokes (Space = play/stop, R = record, Return = go to start, Option-Command-S =
+  new software instrument track, Command-S = save). That is UI scripting: fragile,
+  optional, and every failure is reported plainly.
+
+Together with live MIDI over the IAC bus this lets the bridge *add* a part to an
+existing project: open it, make a new track, press Record and play the part in.
 
 All commands go through an injectable ``runner`` so tests never execute anything,
 and nothing is executed at all when not running on macOS.
@@ -205,6 +210,42 @@ class GarageBand:
             f"Sent {label} to GarageBand. (UI scripting can't confirm what GarageBand did; "
             "check the window.)",
         )
+
+    def open_project(self, path: str | os.PathLike[str]) -> Outcome:
+        """Open an existing .band project in GarageBand (it becomes the front document)."""
+        p = Path(path).expanduser()
+        if not p.exists() or p.suffix.lower() != ".band":
+            return Outcome(False, f"Not a GarageBand project: {p}")
+        if not self.is_macos:
+            return self._not_mac()
+        app = self.find_app()
+        if app is None:
+            return Outcome(False, "GarageBand isn't installed.")
+        target = "GarageBand" if app == DEFAULT_APP_PATH else app
+        r = self._run("open", "-a", target, str(p))
+        if r.returncode != 0:
+            return Outcome(False, f"macOS couldn't open the project: {r.stderr.strip() or r.stdout.strip()}")
+        return Outcome(True, f"Opened '{p.stem}' in GarageBand.", {"path": str(p)})
+
+    def keystroke(self, keys: str, label: str) -> Outcome:
+        """Send one System Events key command to GarageBand (after bringing it to the front)."""
+        if not self.is_macos:
+            return self._not_mac()
+        r = self.osascript(
+            f'tell application id "{BUNDLE_ID}" to activate',
+            "delay 0.3",
+            f'tell application "System Events" to tell process "GarageBand" to {keys}',
+        )
+        if r.returncode != 0:
+            return self._explain_failure(r, f"press {label}")
+        return Outcome(True, f"Sent {label}.")
+
+    def new_software_instrument_track(self) -> Outcome:
+        # Track > New Software Instrument Track is Option-Command-S in GarageBand 10.
+        return self.keystroke('keystroke "s" using {option down, command down}', "Option-Command-S (new software instrument track)")
+
+    def save(self) -> Outcome:
+        return self.keystroke('keystroke "s" using {command down}', "Command-S (save)")
 
     def _explain_failure(self, r: CommandResult, what: str) -> Outcome:
         err = (r.stderr or r.stdout).strip()

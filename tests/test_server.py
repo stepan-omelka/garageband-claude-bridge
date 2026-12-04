@@ -23,6 +23,9 @@ EXPECTED_TOOLS = {
     "play_midi_file",
     "garageband_transport",
     "bridge_status",
+    "list_garageband_projects",
+    "describe_garageband_project",
+    "add_part_to_project",
 }
 
 

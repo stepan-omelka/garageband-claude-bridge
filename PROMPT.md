@@ -26,8 +26,10 @@ external control**. Do not invent one. The only reliable integration points are:
    (play/stop) and R (record). UI scripting is fragile; keep it optional,
    minimal, and clearly reported when it fails.
 
-Reading an existing `.band` project's contents is **not** supported (the format is
-undocumented); say so in the README instead of attempting it.
+The notes inside an existing `.band` project can't be read (the binary `ProjectData`
+format is undocumented), but its metadata plist (tempo, key, time signature, track
+count) can, and a new part can be *added* by recording it live (see the tools below).
+Say so plainly in the README.
 
 ## Tech stack
 
@@ -140,6 +142,9 @@ useful. Validate inputs and return actionable errors (never stack traces).
 | `play_notes` | Send notes/chords live to a port (default: first port whose name contains "IAC"). Accepts the same note objects as a track + tempo. Hard cap at 64 bars and send all-notes-off at the end and on any error. Playback may block the tool call (run it in a worker thread so the server stays responsive); add a `stop_playback` tool that sends all-notes-off and aborts any current playback. |
 | `play_midi_file` | Stream an existing `.mid` to the port in real time (same safety caps). |
 | `garageband_transport` | Optional UI scripting: `activate`, `play_stop` (Space), `record` (R), `go_to_start` (Return). Requires Accessibility permission for the host app; detect the "not allowed assistive access" error (-1719 / -25211) and explain exactly which app to enable in System Settings → Privacy & Security → Accessibility. |
+| `list_garageband_projects` | Find `.band` packages (newest first) in ~/Music/GarageBand, ~/Music, ~/Desktop, ~/Documents and show tempo/key/meter/track count from their metadata. |
+| `describe_garageband_project` | Read the project's metadata plist (`Alternatives/000/MetaData.plist`, keys `BeatsPerMinute`, `SongKey`, `SongGenderKey`, `SongSignatureNumerator/Denominator`, `NumberOfTracks`, `SampleRate`, `AudioFiles`; fall back to older locations). Read-only; never parse or write `ProjectData`. |
+| `add_part_to_project` | Add a part to an EXISTING project by recording it live: open the `.band`, Option-Command-S (new software instrument track), Return, R, wait for the count-in (`count_in_bars`, default 1), stream the notes over IAC at the project's tempo, Space to stop, optional Command-S. Check the MIDI port before touching GarageBand; report each step; tell the user Undo removes it and Time Quantize fixes small latency. |
 | `bridge_status` | Report OS, whether GarageBand is installed/running, rtmidi availability, IAC ports found, output folder. Claude should call this first. |
 
 Also expose an MCP **prompt** named `songwriting_session` that tells Claude the

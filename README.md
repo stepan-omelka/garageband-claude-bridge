@@ -21,18 +21,21 @@ open it in GarageBand, play notes, and so on).
   MIDI cable (the "IAC Driver"). They sound on whichever software-instrument track
   you have selected, and GarageBand records them if you press Record.
 - Read any `.mid` file and tell Claude what is in it (tracks, notes, tempo, length).
+- **Work on your existing songs:** list your GarageBand projects, read each one's tempo,
+  key and time signature, and **add a new part** to one: it opens the project, makes a
+  new software-instrument track, presses Record and plays Claude's part in through the
+  IAC Driver (needs the IAC Driver and the Accessibility permission below).
 - Optionally press GarageBand's Play/Stop, Record and Go-to-start keys for you
   (needs a one-time permission, see below).
 
 **It can't** (because GarageBand doesn't allow it, not because nobody tried):
 
-- **Read or change your `.band` projects.** Apple doesn't document that format, so
-  Claude can't see what you have recorded. To share a part with Claude, it has to be a
-  `.mid` file from somewhere else (note: GarageBand's *File > Export* makes audio,
-  not MIDI).
-- **Add tracks to the project you have open.** Opening a `.mid` always makes a new
-  project. To add Claude's parts to your existing song, drag the `.mid` file from
-  Finder onto the empty area below your tracks.
+- **See the notes inside your `.band` projects.** Apple doesn't document that format.
+  Claude *can* read each project's tempo, key, time signature and track count, so
+  the parts it writes fit your song, but it can't see what you've played. Tell it,
+  or give it a `.mid` file (GarageBand's *File > Export* makes audio, not MIDI).
+- **Change what's already in a project.** It never edits your existing tracks. It can
+  only **add** a new part (see "Adding a part to one of your songs" below).
 - **Pick GarageBand's sounds.** GarageBand chooses its own instruments when it imports a
   MIDI file. The instrument Claude picks is only a hint; the **track names** are what
   you will see. Change the sound in GarageBand's Library as usual.
@@ -163,6 +166,23 @@ More things to say:
 - "What notes are in a ii-V-I in Bb? Play it for me."
 - "Describe the MIDI file ~/Downloads/groove.mid and write a bass line that fits it."
 - "Give me a 4-bar drum fill at 140 BPM as its own file so I can drag it into my song."
+
+## Adding a part to one of your songs
+
+Ask, for example:
+
+> Look at my song "Summer Demo" and add a simple bass line that fits.
+
+Claude calls `list_garageband_projects` and `describe_garageband_project` to get the
+song's tempo, key and time signature, writes the part, and (after you say yes) calls
+`add_part_to_project`. GarageBand opens your song, a new track appears, Record runs
+and the part is played in. Then:
+
+- If **Count In** is off in GarageBand, tell Claude (it assumes a one-bar count-in).
+- Recording live can land a few milliseconds late. Select the new region and use
+  **Time Quantize** in the region editor to tighten it.
+- Don't touch the keyboard or mouse while it records. **Edit > Undo** removes the
+  part if you don't like it. Claude only saves if you ask.
 
 ## 6. Troubleshooting
 

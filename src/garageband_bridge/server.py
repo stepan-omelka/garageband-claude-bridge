@@ -22,7 +22,7 @@ import mido
 from mcp.server.fastmcp import FastMCP
 from mcp.types import CallToolResult, TextContent
 
-from . import __version__, live, theory
+from . import __version__, band, live, theory
 from .composer import DRUM_MAP, INSTRUMENTS, SpecError, compose, midi_bytes
 from .garageband import TRANSPORT_ACTIONS, GarageBand
 
@@ -90,7 +90,7 @@ def guarded(fn: Callable[[], CallToolResult]) -> CallToolResult:
     """Run a tool body, turning every exception into a readable error (never a traceback)."""
     try:
         return fn()
-    except (BridgeError, SpecError, theory.TheoryError, live.LiveMidiError) as e:
+    except (BridgeError, SpecError, theory.TheoryError, live.LiveMidiError, band.BandError) as e:
         return fail(str(e))
     except Exception as e:  # pragma: no cover - last resort
         log.exception("unexpected error")
@@ -428,6 +428,98 @@ def build_server(
 
         return guarded(body)
 
+    # -------------------------------------------------------------- existing projects
+    @mcp.tool()
+    def list_garageband_projects(folder: str | None = None) -> CallToolResult:
+        """List the user's GarageBand projects (.band), newest first, with tempo, key, time signature
+        and track count where GarageBand stored them. Searches ~/Music/GarageBand, ~/Music, ~/Desktop
+        and ~/Documents unless a folder is given."""
+
+        def body() -> CallToolResult:
+            infos = band.find_bands([folder] if folder else None)
+            if not infos:
+                return ok("No GarageBand projects found" + (f" in {folder}." if folder else " in the usual folders."), {"projects": []})
+            lines = [f"{i + 1}. {b.summary()}\n   {b.path}" for i, b in enumerate(infos)]
+            return ok("\n".join(lines), {"projects": [b.__dict__ for b in infos]})
+
+        return guarded(body)
+
+    @mcp.tool()
+    def describe_garageband_project(path: str) -> CallToolResult:
+        """Read what GarageBand exposes about an existing .band project: tempo, key, time signature,
+        track count, sample rate and audio files. Use it before writing a part for that song so the
+        part matches. The notes and regions themselves are in an undocumented format and can't be read."""
+
+        def body() -> CallToolResult:
+            b = band.read_band(path)
+            extra = "" if b.metadata_file else " (no metadata file found: open and save it once in GarageBand)"
+            return ok(b.summary() + extra, b.__dict__)
+
+        return guarded(body)
+
+    @mcp.tool()
+    async def add_part_to_project(
+        project: str,
+        notes: list[dict[str, Any]],
+        tempo: float | None = None,
+        channel: int = 0,
+        count_in_bars: int = 1,
+        new_track: bool = True,
+        save: bool = False,
+        port: str | None = None,
+    ) -> CallToolResult:
+        """Add a new part to an EXISTING GarageBand project by recording it in live (macOS).
+        Steps: open the .band, create a new software-instrument track (Option-Command-S), go to the
+        start, press Record, play the notes through the IAC bus, stop, and optionally save.
+        notes: same objects as play_notes (pitch/start/duration in beats/velocity), start 0 = bar 1.
+        tempo: defaults to the project's own tempo. count_in_bars: match GarageBand's Count In setting
+        (1 if the count-in button is on, 0 if off). Needs the IAC Driver and Accessibility permission.
+        Timing can be a few milliseconds late: suggest the user applies Time Quantize to the region.
+        Never use this without the user's go-ahead: it records into their song (they can Undo)."""
+
+        def body() -> CallToolResult:
+            info = band.read_band(project)
+            bpm = float(tempo or info.tempo or 120)
+            ts = info.time_signature or [4, 4]
+            beats_per_bar = ts[0] * 4 / ts[1]
+            if not 0 <= count_in_bars <= 2:
+                raise BridgeError("count_in_bars must be 0, 1 or 2.")
+            events, bars = live.notes_to_events(notes, bpm, channel, beats_per_bar)
+            # Check live MIDI before touching GarageBand, so a missing IAC port fails early.
+            ports = live.list_ports(live_backend)
+            live.choose_port(ports, port)
+            steps: list[str] = []
+            o = gb.open_project(info.path)
+            if not o.ok:
+                return fail(o.message, o.data or None)
+            steps.append(o.message)
+            sleep_fn(4.0)  # let GarageBand load the project
+            if new_track:
+                o = gb.new_software_instrument_track()
+                if not o.ok:
+                    return fail(o.message, {"steps": steps})
+                steps.append("Created a new software instrument track.")
+                sleep_fn(1.5)
+            for action in ("go_to_start", "record"):
+                o = gb.transport(action)
+                if not o.ok:
+                    return fail(o.message, {"steps": steps})
+            steps.append("Pressed Record.")
+            sleep_fn(count_in_bars * beats_per_bar * 60.0 / bpm + 0.1)
+            rep = live.perform(events, port, live_backend, sleep=sleep_fn)
+            sleep_fn(0.5)
+            o = gb.transport("play_stop")
+            steps.append(f"Played {rep.notes} notes ({bars:.2f} bars at {bpm:g} BPM) into the track and stopped." if o.ok else "Played the notes, but couldn't press Stop: " + o.message)
+            if rep.stopped:
+                steps.append("Playback was stopped early with stop_playback.")
+            if save:
+                o = gb.save()
+                steps.append("Saved the project." if o.ok else "Couldn't save: " + o.message)
+            steps.append("Check the new region in GarageBand; Edit > Undo removes it. Apply Time Quantize if it sounds slightly late.")
+            return ok("\n".join(steps), {"steps": steps, "project": info.path, "tempo": bpm, "bars": round(bars, 3), "notes": rep.notes})
+
+        return await anyio.to_thread.run_sync(guarded, body)
+
     # -------------------------------------------------------------- status
     @mcp.tool()
     def bridge_status() -> CallToolResult:
@@ -484,7 +576,7 @@ Workflow:
 4. Call `compose_and_open` (or `create_midi_file` then `open_in_garageband`). Summarise what you wrote: bars, tempo, key, tracks.
 5. Iterate on my feedback by changing the spec and generating a NEW file. GarageBand opens each file as a new project, so if I want to keep my own recordings tell me to drag the new .mid (or individual regions) into my existing project instead.
 6. To audition ideas live, call `list_midi_outputs`, then `play_notes` (needs the IAC Driver; it plays on my selected track). Ask before using `garageband_transport`; it needs Accessibility permission.
-Never claim you can read or edit a .band project: that format is undocumented."""
+7. To work on one of MY existing songs: `list_garageband_projects`, then `describe_garageband_project` to get its tempo, key and meter, write a part that fits, and (after I say yes) `add_part_to_project` records it onto a new track in that project. You cannot see the notes already in a .band project; ask me what's there or have me describe it."""
 
     return mcp
 
