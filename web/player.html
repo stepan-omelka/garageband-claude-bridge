@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Song Library Player</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday: a music-room tool for previewing songs before opening them in GarageBand
+   IDEA a player-piano roll: each song is a strip of punched notes running past a playhead
+   PICTURE the whole song as a large piano roll, one colour per track, drums as a lane of ticks
+   COLOUR white ground, ink, cobalt band, tomato, saffron and teal for tracks; night #101218
+   TYPE Archivo 800 for titles, Archivo for text
+   LAYOUT cobalt band with title and transport, roll full width under it, then tracks beside the song list; phone stacks */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#101218);--ink:light-dark(#14151a,#eceef4);--mute:light-dark(#5d6070,#a3a8b8);--line:light-dark(#e3e5ec,#262a36);--panel:light-dark(#f6f7fa,#171a23);--band:light-dark(#1f3bd6,#1a2c9c);--roll:light-dark(#fbfbfd,#0b0d12)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Archivo,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(20px,3vw,40px) max(5vw,16px)}
+.top{background:var(--band);color:#fff;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px 24px;align-items:end}
+h1{font-weight:800;font-size:clamp(30px,4.4vw,48px);line-height:1.05;letter-spacing:-.02em;margin:0;text-wrap:balance}
+.sub{margin:6px 0 0;color:#dfe5ff;font-size:15px}
+.transport{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+button,.btn{font:600 15px Archivo,system-ui,sans-serif;min-height:44px;padding:0 16px;border-radius:999px;border:1.5px solid currentColor;background:transparent;color:inherit;cursor:pointer}
+button:focus-visible,.btn:focus-within,input:focus-visible,select:focus-visible{outline:3px solid #ffb800;outline-offset:2px}
+.play{background:#fff;color:#1f3bd6;border-color:#fff;min-width:110px}
+.top button:hover{background:rgba(255,255,255,.14)}
+.top .play:hover{background:#e8ecff}
+.time{font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:600}
+.fig{position:relative;height:clamp(260px,42vh,440px);background:var(--roll);border-bottom:1px solid var(--line);cursor:pointer;touch-action:none}
+.fig canvas{position:absolute;inset:0;width:100%;height:100%}
+.empty[hidden]{display:none}
+.empty{position:absolute;inset:0;display:grid;place-items:center;color:var(--mute);font-size:15px;pointer-events:none}
+.main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:clamp(20px,3vw,40px);align-items:start}
+h2{font-size:22px;font-weight:800;line-height:1.1;margin:0 0 12px;letter-spacing:-.01em}
+.tracks{display:grid;gap:8px}
+.trk{display:grid;grid-template-columns:14px minmax(0,1fr) auto auto;gap:10px;align-items:center;padding:8px 10px;background:var(--panel);border-radius:10px}
+.sw{width:14px;height:14px;border-radius:4px}
+.trk small{color:var(--mute);display:block;font-size:13px}
+.trk button{min-height:36px;padding:0 12px;font-size:13px;border-color:var(--line)}
+.trk button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.songs{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
+.songs li{border-bottom:1px solid var(--line)}
+.songs button{all:unset;box-sizing:border-box;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;width:100%;padding:12px 8px;cursor:pointer;border-radius:8px}
+.songs button:hover{background:var(--panel)}
+.songs button:focus-visible{outline:3px solid #ffb800}
+.songs .on{background:var(--panel);box-shadow:inset 4px 0 0 #ff4a3d}
+.songs b{font-weight:600}
+.songs .meta{grid-column:1/-1;color:var(--mute);font-size:13px}
+.cat{list-style:none;font:800 15px Archivo,sans-serif;padding:16px 8px 6px;border-bottom:1px solid var(--line);color:var(--mute)}
+.find{width:100%;min-height:44px;font:16px Archivo,system-ui,sans-serif;padding:0 12px;border-radius:10px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);margin-bottom:12px}
+.songs{max-height:640px;overflow-y:auto}
+.songs .len{font-variant-numeric:tabular-nums;color:var(--mute);white-space:nowrap}
+.row{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px;align-items:center}
+.row .btn{display:inline-flex;align-items:center;border-color:var(--line)}
+.row .btn input{position:absolute;opacity:0;width:1px;height:1px}
+.note{color:var(--mute);font-size:13px;margin:10px 0 0}
+.speed{display:flex;align-items:center;gap:8px;font-size:14px}
+.speed input{accent-color:#ffb800;width:110px}
+.drop{outline:3px dashed #ffb800;outline-offset:-8px}
+@media(max-width:760px){.main{grid-template-columns:minmax(0,1fr)}.top{grid-template-columns:minmax(0,1fr)}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<header class="band top">
+  <div><h1 id="title">Song library</h1><p class="sub" id="src">Pick a song below, or open any .mid file.</p></div>
+  <div class="transport">
+    <button class="play" id="play" aria-label="Play">Play</button>
+    <button id="stop">Stop</button>
+    <button id="loop" aria-pressed="false">Loop</button>
+    <label class="speed">Speed <input id="rate" type="range" min="50" max="150" step="5" value="100"> <span id="ratev" class="time">100%</span></label>
+    <span class="time" id="clock">0:00 / 0:00</span>
+  </div>
+</header>
+<div class="fig" id="fig"><canvas id="roll"></canvas><i id="probe" style="color:var(--line);display:none"></i><div class="empty" id="empty">Loading…</div></div>
+<section class="band main">
+  <div>
+    <h2>Tracks</h2>
+    <div class="tracks" id="tracks"></div>
+    <p class="note">Sounds here are simple browser synths, a preview only. GarageBand picks its own instruments when it opens the file; the track names carry over.</p>
+  </div>
+  <div>
+    <h2 id="songsh">Songs</h2>
+    <input class="find" id="find" type="search" placeholder="Search by title, style or key" aria-label="Search songs">
+    <ul class="songs" id="songs"></ul>
+    <div class="row">
+      <label class="btn">Open a .mid file<input type="file" id="file" accept=".mid,.midi,audio/midi"></label>
+      <button id="copy" style="border-color:var(--line)">Copy a prompt for Claude</button>
+    </div>
+    <p class="note" id="copied">Drop a .mid anywhere on the page to play it. Files stay in your browser.</p>
+  </div>
+</section>
+<script id="library" type="application/json">[{"id":"canon_in_d","title":"Canon in D (Theme)","source":"Johann Pachelbel, Canon in D (c. 1680-1706). Public domain. Arrangement by garageband-bridge.","license":"public-domain","tags":["classical","wedding","calm"],"length":"1:27","b64":"TVRoZAAAAAYAAQAEAeBNVHJrAAAAMQD/AxJDYW5vbiBpbiBEIChUaGVtZSkA/1gEBAIYCAD/UQMN3yMA/1kCAgCC6AD/LwBNVHJrAAABwwD/AwZWaW9saW4AwDC8AJBOWodAgE4AAJBMWodAgEwAAJBKWodAgEoAAJBJWodAgEkAAJBHWodAgEcAAJBFWodAgEUAAJBHWodAgEcAAJBJWodAgEkAAJBKWoNggEoAAJBJWoNggEkAAJBHWoNggEcAAJBFWoNggEUAAJBDWoNggEMAAJBCWoNggEIAAJBDWoNggEMAAJBAWoNggEAAAJA+WoNggD4AAJBCWoNggEIAAJBFWoNggEUAAJBDWoNggEMAAJBCWoNggEIAAJA+WoNggD4AAJBCWoNggEIAAJBAWoNggEAAAJBOWodAgE4AAJBMWodAgEwAAJBKWodAgEoAAJBJWodAgEkAAJBHWodAgEcAAJBFWodAgEUAAJBHWodAgEcAAJBJWodAgEkAAJBKWoNggEoAAJBJWoNggEkAAJBHWoNggEcAAJBFWoNggEUAAJBDWoNggEMAAJBCWoNggEIAAJBDWoNggEMAAJBAWoNggEAAAJA+WoNggD4AAJBCWoNggEIAAJBFWoNggEUAAJBDWoNggEMAAJBCWoNggEIAAJA+WoNggD4AAJBCWoNggEIAAJBAWoNggEAAvAD/LwBNVHJrAAAEAAD/AwVPcmdhbgDBEACRMjoANjoAOTqHQIEyAAA2AAA5AACROToAPToAQDqHQIE5AAA9AABAAACROzoAPjoAQjqHQIE7AAA+AABCAACRNjoAOToAPTqHQIE2AAA5AAA9AACRNzoAOzoAPjqHQIE3AAA7AAA+AACRMjoANjoAOTqHQIEyAAA2AAA5AACRNzoAOzoAPjqHQIE3AAA7AAA+AACROToAPToAQDqHQIE5AAA9AABAAACRMjoANjoAOTqHQIEyAAA2AAA5AACROToAPToAQDqHQIE5AAA9AABAAACROzoAPjoAQjqHQIE7AAA+AABCAACRNjoAOToAPTqHQIE2AAA5AAA9AACRNzoAOzoAPjqHQIE3AAA7AAA+AACRMjoANjoAOTqHQIEyAAA2AAA5AACRNzoAOzoAPjqHQIE3AAA7AAA+AACROToAPToAQDqHQIE5AAA9AABAAACRMjoANjoAOTqHQIEyAAA2AAA5AACROToAPToAQDqHQIE5AAA9AABAAACROzoAPjoAQjqHQIE7AAA+AABCAACRNjoAOToAPTqHQIE2AAA5AAA9AACRNzoAOzoAPjqHQIE3AAA7AAA+AACRMjoANjoAOTqHQIEyAAA2AAA5AACRNzoAOzoAPjqHQIE3AAA7AAA+AACROToAPToAQDqHQIE5AAA9AABAAACRMjoANjoAOTqHQIEyAAA2AAA5AACROToAPToAQDqHQIE5AAA9AABAAACROzoAPjoAQjqHQIE7AAA+AABCAACRNjoAOToAPTqHQIE2AAA5AAA9AACRNzoAOzoAPjqHQIE3AAA7AAA+AACRMjoANjoAOTqHQIEyAAA2AAA5AACRNzoAOzoAPjqHQIE3AAA7AAA+AACROToAPToAQDqHQIE5AAA9AABAAACRMjoANjoAOTqHQIEyAAA2AAA5AACROToAPToAQDqHQIE5AAA9AABAAACROzoAPjoAQjqHQIE7AAA+AABCAACRNjoAOToAPTqHQIE2AAA5AAA9AACRNzoAOzoAPjqHQIE3AAA7AAA+AACRMjoANjoAOTqHQIEyAAA2AAA5AACRNzoAOzoAPjqHQIE3AAA7AAA+AACROToAPToAQDqHQIE5AAA9AABAAACRMjoANjoAOTqHQIEyAAA2AAA5AACROToAPToAQDqHQIE5AAA9AABAAACROzoAPjoAQjqHQIE7AAA+AABCAACRNjoAOToAPTqHQIE2AAA5AAA9AACRNzoAOzoAPjqHQIE3AAA7AAA+AACRMjoANjoAOTqHQIEyAAA2AAA5AACRNzoAOzoAPjqHQIE3AAA7AAA+AACROToAPToAQDqHQIE5AAA9AABAAAD/LwBNVHJrAAABwAD/AwVDZWxsbwDCIQCSJl+HQIImAACSLV+HQIItAACSL1+HQIIvAACSKl+HQIIqAACSK1+HQIIrAACSJl+HQIImAACSK1+HQIIrAACSLV+HQIItAACSJl+HQIImAACSLV+HQIItAACSL1+HQIIvAACSKl+HQIIqAACSK1+HQIIrAACSJl+HQIImAACSK1+HQIIrAACSLV+HQIItAACSJl+HQIImAACSLV+HQIItAACSL1+HQIIvAACSKl+HQIIqAACSK1+HQIIrAACSJl+HQIImAACSK1+HQIIrAACSLV+HQIItAACSJl+HQIImAACSLV+HQIItAACSL1+HQIIvAACSKl+HQIIqAACSK1+HQIIrAACSJl+HQIImAACSK1+HQIIrAACSLV+HQIItAACSJl+HQIImAACSLV+HQIItAACSL1+HQIIvAACSKl+HQIIqAACSK1+HQIIrAACSJl+HQIImAACSK1+HQIIrAACSLV+HQIItAACSJl+HQIImAACSLV+HQIItAACSL1+HQIIvAACSKl+HQIIqAACSK1+HQIIrAACSJl+HQIImAACSK1+HQIIrAACSLV+HQIItAAD/LwA="},{"id":"frere_jacques_round","title":"Frere Jacques (Round)","source":"Traditional French round (18th century). Public domain. Three-voice canon arranged by garageband-bridge.","license":"public-domain","tags":["traditional","canon","kids"],"length":"0:43","b64":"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"},{"id":"greensleeves","title":"Greensleeves","source":"Traditional English folk song (16th century). Public domain. Arrangement by garageband-bridge.","license":"public-domain","tags":["traditional","folk","calm"],"length":"0:34","b64":"TVRoZAAAAAYAAQAEAeBNVHJrAAAAKwD/AwxHcmVlbnNsZWV2ZXMA/1gEAwIYCAD/UQMK5i4A/1kCAAGBtAD/LwBNVHJrAAABXwD/AwZNZWxvZHkAwBmHQJBFWoNggEUAAJBIWodAgEgAAJBKWoNggEoAAJBMWoVQgEwAAJBNWoFwgE0AAJBMWoNggEwAAJBKWodAgEoAAJBHWoNggEcAAJBDWoVQgEMAAJBFWoFwgEUAAJBHWoNggEcAAJBIWodAgEgAAJBFWoNggEUAAJBFWoVQgEUAAJBEWoFwgEQAAJBFWoNggEUAAJBHWodAgEcAAJBEWoNggEQAAJBAWodAgEAAAJBFWoNggEUAAJBIWodAgEgAAJBKWoNggEoAAJBMWoVQgEwAAJBNWoFwgE0AAJBMWoNggEwAAJBKWodAgEoAAJBHWoNggEcAAJBDWoVQgEMAAJBFWoFwgEUAAJBHWoNggEcAAJBIWoVQgEgAAJBHWoFwgEcAAJBFWoNggEUAAJBEWoVQgEQAAJBCWoFwgEIAAJBEWoNggEQAAJBFWosggEUAAP8vAE1UcmsAAAM6AP8DBEhhcnAAwQCLIJE5PoFwgTkAAJE8PoFwgTwAAJFAPoFwgUAAAJE5PoFwgTkAAJE8PoFwgTwAAJFAPoFwgUAAAJEwPoFwgTAAAJE0PoFwgTQAAJE3PoFwgTcAAJEwPoFwgTAAAJE0PoFwgTQAAJE3PoFwgTcAAJE3PoFwgTcAAJE7PoFwgTsAAJE+PoFwgT4AAJE3PoFwgTcAAJE7PoFwgTsAAJE+PoFwgT4AAJE0PoFwgTQAAJE3PoFwgTcAAJE7PoFwgTsAAJE0PoFwgTQAAJE3PoFwgTcAAJE7PoFwgTsAAJE5PoFwgTkAAJE8PoFwgTwAAJFAPoFwgUAAAJE5PoFwgTkAAJE8PoFwgTwAAJFAPoFwgUAAAJE5PoFwgTkAAJE8PoFwgTwAAJFAPoFwgUAAAJE5PoFwgTkAAJE8PoFwgTwAAJFAPoFwgUAAAJE0PoFwgTQAAJE4PoFwgTgAAJE7PoFwgTsAAJE0PoFwgTQAAJE4PoFwgTgAAJE7PoFwgTsAAJE0PoFwgTQAAJE4PoFwgTgAAJE7PoFwgTsAAJE0PoFwgTQAAJE4PoFwgTgAAJE7PoFwgTsAAJE5PoFwgTkAAJE8PoFwgTwAAJFAPoFwgUAAAJE5PoFwgTkAAJE8PoFwgTwAAJFAPoFwgUAAAJEwPoFwgTAAAJE0PoFwgTQAAJE3PoFwgTcAAJEwPoFwgTAAAJE0PoFwgTQAAJE3PoFwgTcAAJE3PoFwgTcAAJE7PoFwgTsAAJE+PoFwgT4AAJE3PoFwgTcAAJE7PoFwgTsAAJE+PoFwgT4AAJE0PoFwgTQAAJE3PoFwgTcAAJE7PoFwgTsAAJE0PoFwgTQAAJE3PoFwgTcAAJE7PoFwgTsAAJE5PoFwgTkAAJE8PoFwgTwAAJFAPoFwgUAAAJE5PoFwgTkAAJE8PoFwgTwAAJFAPoFwgUAAAJE0PoFwgTQAAJE4PoFwgTgAAJE7PoFwgTsAAJE0PoFwgTQAAJE4PoFwgTgAAJE7PoFwgTsAAJE5PoFwgTkAAJE8PoFwgTwAAJFAPoFwgUAAAJE5PoFwgTkAAJE8PoFwgTwAAJFAPoFwgUAAAP8vAE1UcmsAAACXAP8DBEJhc3MAwiGLIJItX4sggi0AAJIkX4sggiQAAJIrX4sggisAAJIoX4sggigAAJItX4sggi0AAJItX4sggi0AAJIoX4sggigAAJIoX4sggigAAJItX4sggi0AAJIkX4sggiQAAJIrX4sggisAAJIoX4sggigAAJItX4sggi0AAJIoX4sggigAAJItX4sggi0AAP8vAA=="},{"id":"lofi_study","title":"Lo-fi Study","source":"Original composition by garageband-bridge. Free to use (CC0).","license":"CC0-1.0","tags":["original","lofi","chill","background"],"length":"0:49","b64":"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eIkkAAAqAHiZKlp4iSoAAJkqWniJKgAAmSZaACpaeIkmAAAqAHiZKlp4iSoAeJkqWniJKgB4mSRaACpaeIkkAAAqAACZKlp4iSoAAJkmWgAqWniJJgAAKgB4mSpaeIkqAHiZJFoAKlp4iSQAACoAeJkqWniJKgAAmSpaeIkqAACZJloAKlp4iSYAACoAeJkqWniJKgB4mSpaeIkqAHiZJFoAKlp4iSQAACoAAJkqWniJKgAAmSZaACpaeIkmAAAqAHiZKlp4iSoAeJkkWgAqWniJJAAAKgB4mSpaeIkqAACZKlp4iSoAAJkmWgAqWniJJgAAKgB4mSpaeIkqAHiZKlp4iSoAeJkkWgAqWniJJAAAKgAAmSpaeIkqAACZJloAKlp4iSYAACoAeJkqWniJKgB4mSRaACpaeIkkAAAqAHiZKlp4iSoAAJkqWniJKgAAmSZaACpaeIkmAAAqAHiZKlp4iSoAeJkqWniJKgB4mSRaACpaeIkkAAAqAACZKlp4iSoAAJkmWgAqWniJJgAAKgB4mSpaeIkqAHiZJFoAKlp4iSQAACoAeJkqWniJKgAAmSpaeIkqAACZJloAKlp4iSYAACoAeJkqWniJKgB4mSpaeIkqAHiZJFoAKlp4iSQAACoAAJkqWniJKgAAmSZaACpaeIkmAAAqAHiZKlp4iSoAeJkkWgAqWniJJAAAKgB4mSpaeIkqAACZKlp4iSoAAJkmWgAqWniJJgAAKgB4mSpaeIkqAHiZKlp4iSoAeJkkWgAqWniJJAAAKgAAmSpaeIkqAACZJloAKlp4iSYAACoAeJkqWniJKgB4mSRaACpaeIkkAAAqAHiZKlp4iSoAAJkqWniJKgAAmSZaACpaeIkmAAAqAHiZKlp4iSoAeJkqWniJKgB4mSRaACpaeIkkAAAqAACZKlp4iSoAAJkmWgAqWniJJgAAKgB4mSpaeIkqAHiZJFoAKlp4iSQAACoAeJkqWniJKgAAmSpaeIkqAACZJloAKlp4iSYAACoAeJkqWniJKgB4mSpaeIkqAHiZJFoAKlp4iSQAACoAAJkqWniJKgAAmSZaACpaeIkmAAAqAHiZKlp4iSoAeJkkWgAqWniJJAAAKgB4mSpaeIkqAACZKlp4iSoAAJkmWgAqWniJJgAAKgB4mSpaeIkqAHiZKlp4iSoAeJkkWgAqWniJJAAAKgAAmSpaeIkqAACZJloAKlp4iSYAACoAeJkqWniJKgB4mSRaACpaeIkkAAAqAHiZKlp4iSoAAJkqWniJKgAAmSZaACpaeIkmAAAqAHiZKlp4iSoAeJkqWniJKgB4mSRaACpaeIkkAAAqAACZKlp4iSoAAJkmWgAqWniJJgAAKgB4mSpaeIkqAHiZJFoAKlp4iSQAACoAeJkqWniJKgAAmSpaeIkqAACZJloAKlp4iSYAACoAeJkqWniJKgB4mSpaeIkqAHiZJFoAKlp4iSQAACoAAJkqWniJKgAAmSZaACpaeIkmAAAqAHiZKlp4iSoAeJkkWgAqWniJJAAAKgB4mSpaeIkqAACZKlp4iSoAAJkmWgAqWniJJgAAKgB4mSpaeIkqAHiZKlp4iSoAeJkkWgAqWniJJAAAKgAAmSpaeIkqAACZJloAKlp4iSYAACoAeJkqWniJKgB4/y8A"},{"id":"night_drive","title":"Night Drive","source":"Original composition by garageband-bridge. Free to use (CC0).","license":"CC0-1.0","tags":["original","synthwave","driving"],"length":"0:20","b64":"TVRoZAAAAAYAAQAFAeBNVHJrAAAAKQD/AwtOaWdodCBEcml2ZQD/WAQEAhgIAP9RAwnzjgD/WQIAAfgA/y8ATVRyawAAAb8A/wMES2V5cwDABACQOVAAPFAAQFAAQ1CHQIA5AAA8AABAAABDAACQOVAAPFAAQFAAQ1CHQIA5AAA8AABAAABDAACQNVAAOVAAPFAAQFCHQIA1AAA5AAA8AABAAACQNVAAOVAAPFAAQFCHQIA1AAA5AAA8AABAAACQMFAANFAAN1AAO1CHQIAwAAA0AAA3AAA7AACQMFAANFAAN1AAO1CHQIAwAAA0AAA3AAA7AACQN1AAO1AAPlAAQVCHQIA3AAA7AAA+AABBAACQN1AAO1AAPlAAQVCHQIA3AAA7AAA+AABBAACQOVAAPFAAQFAAQ1CHQIA5AAA8AABAAABDAACQOVAAPFAAQFAAQ1CHQIA5AAA8AABAAABDAACQNVAAOVAAPFAAQFCHQIA1AAA5AAA8AABAAACQNVAAOVAAPFAAQFCHQIA1AAA5AAA8AABAAACQMFAANFAAN1AAO1CHQIAwAAA0AAA3AAA7AACQMFAANFAAN1AAO1CHQIAwAAA0AAA3AAA7AACQN1AAO1AAPlAAQVCHQIA3AAA7AAA+AABBAACQN1AAO1AAPlAAQVCHQIA3AAA7AAA+AABBAAD/LwBNVHJrAAAAnwD/AwRCYXNzAMEmAJEtX4dAgS0AAJE0X4dAgTQAAJEpX4dAgSkAAJEwX4dAgTAAAJEkX4dAgSQAAJErX4dAgSsAAJErX4dAgSsAAJEyX4dAgTIAAJEtX4dAgS0AAJE0X4dAgTQAAJEpX4dAgSkAAJEwX4dAgTAAAJEkX4dAgSQAAJErX4dAgSsAAJErX4dAgSsAAJEyX4dAgTIAAP8vAE1UcmsAAAB8AP8DBExlYWQAwlEAkkxUhVCCTAAAkkpagXCCSgAAkkhah0CCSAAAkkVag2CCRQAAkkhag2CCSAAAkkxah0CCTAAAkk9ghVCCTwAAkkxagXCCTAAAkkpah0CCSgAAkkdag2CCRwAAkkpag2CCSgAAkkxah0CCTAC8AP8vAE1UcmsAAANAAP8DBURydW1zAMkAAJkkWgAqWniJJAAAKgB4mSpaeIkqAHiZJngAKlp4iSYAACoAeJkkWgAqWniJJAAAKgB4mSRaACpaeIkkAAAqAHiZKlp4iSoAeJkmeAAqWniJJgAAKgB4mSpaeIkqAACZKlp4iSoAAJkkWgAqWniJJAAAKgB4mSpaeIkqAHiZJngAKlp4iSYAACoAeJkkWgAqWniJJAAAKgB4mSRaACpaeIkkAAAqAHiZKlp4iSoAeJkmeAAqWniJJgAAKgB4mSpaeIkqAACZKlp4iSoAAJkkWgAqWniJJAAAKgB4mSpaeIkqAHiZJngAKlp4iSYAACoAeJkkWgAqWniJJAAAKgB4mSRaACpaeIkkAAAqAHiZKlp4iSoAeJkmeAAqWniJJgAAKgB4mSpaeIkqAACZKlp4iSoAAJkkWgAqWniJJAAAKgB4mSpaeIkqAHiZJngAKlp4iSYAACoAeJkkWgAqWniJJAAAKgB4mSRaACpaeIkkAAAqAHiZKlp4iSoAeJkmeAAqWniJJgAAKgB4mSpaeIkqAACZKlp4iSoAAJkkWgAqWniJJAAAKgB4mSpaeIkqAHiZJngAKlp4iSYAACoAeJkkWgAqWniJJAAAKgB4mSRaACpaeIkkAAAqAHiZKlp4iSoAeJkmeAAqWniJJgAAKgB4mSpaeIkqAACZKlp4iSoAAJkkWgAqWniJJAAAKgB4mSpaeIkqAHiZJngAKlp4iSYAACoAeJkkWgAqWniJJAAAKgB4mSRaACpaeIkkAAAqAHiZKlp4iSoAeJkmeAAqWniJJgAAKgB4mSpaeIkqAACZKlp4iSoAAJkkWgAqWniJJAAAKgB4mSpaeIkqAHiZJngAKlp4iSYAACoAeJkkWgAqWniJJAAAKgB4mSRaACpaeIkkAAAqAHiZKlp4iSoAeJkmeAAqWniJJgAAKgB4mSpaeIkqAACZKlp4iSoAAJkkWgAqWniJJAAAKgB4mSpaeIkqAHiZJngAKlp4iSYAACoAeJkkWgAqWniJJAAAKgB4mSRaACpaeIkkAAAqAHiZKlp4iSoAeJkmeAAqWniJJgAAKgB4mSpaeIkqAACZKlp4iSoAAP8vAA=="},{"id":"ode_to_joy","title":"Ode to Joy","source":"Ludwig van Beethoven, Symphony No. 9 (1824). Public domain. Arrangement by garageband-bridge.","license":"public-domain","tags":["classical","uplifting"],"length":"0:38","b64":"TVRoZAAAAAYAAQAEAeBNVHJrAAAAKQD/AwpPZGUgdG8gSm95AP9YBAQCGAgA/1EDCSfAAP9ZAgIAgfAA/y8ATVRyawAAAi0A/wMGTWVsb2R5AMAAAJBOWoNggE4AAJBOWoNggE4AAJBPWoNggE8AAJBRWoNggFEAAJBRWoNggFEAAJBPWoNggE8AAJBOWoNggE4AAJBMWoNggEwAAJBKWoNggEoAAJBKWoNggEoAAJBMWoNggEwAAJBOWoNggE4AAJBOWoVQgE4AAJBMWoFwgEwAAJBMWodAgEwAAJBOWoNggE4AAJBOWoNggE4AAJBPWoNggE8AAJBRWoNggFEAAJBRWoNggFEAAJBPWoNggE8AAJBOWoNggE4AAJBMWoNggEwAAJBKWoNggEoAAJBKWoNggEoAAJBMWoNggEwAAJBOWoNggE4AAJBMWoVQgEwAAJBKWoFwgEoAAJBKWodAgEoAAJBOWoNggE4AAJBOWoNggE4AAJBPWoNggE8AAJBRWoNggFEAAJBRWoNggFEAAJBPWoNggE8AAJBOWoNggE4AAJBMWoNggEwAAJBKWoNggEoAAJBKWoNggEoAAJBMWoNggEwAAJBOWoNggE4AAJBOWoVQgE4AAJBMWoFwgEwAAJBMWodAgEwAAJBOWoNggE4AAJBOWoNggE4AAJBPWoNggE8AAJBRWoNggFEAAJBRWoNggFEAAJBPWoNggE8AAJBOWoNggE4AAJBMWoNggEwAAJBKWoNggEoAAJBKWoNggEoAAJBMWoNggEwAAJBOWoNggE4AAJBMWoVQgEwAAJBKWoFwgEoAAJBKWodAgEoAAP8vAE1UcmsAAAKyAP8DB1N0cmluZ3MAwTAAkTJGADZGADlGh0CBMgAANgAAOQAAkTJGADZGADlGh0CBMgAANgAAOQAAkTlGAD1GAEBGh0CBOQAAPQAAQAAAkTlGAD1GAEBGh0CBOQAAPQAAQAAAkTJGADZGADlGh0CBMgAANgAAOQAAkTJGADZGADlGh0CBMgAANgAAOQAAkTlGAD1GAEBGh0CBOQAAPQAAQAAAkTlGAD1GAEBGh0CBOQAAPQAAQAAAkTJGADZGADlGh0CBMgAANgAAOQAAkTJGADZGADlGh0CBMgAANgAAOQAAkTlGAD1GAEBGh0CBOQAAPQAAQAAAkTlGAD1GAEBGh0CBOQAAPQAAQAAAkTJGADZGADlGh0CBMgAANgAAOQAAkTJGADZGADlGh0CBMgAANgAAOQAAkTlGAD1GAEBGh0CBOQAAPQAAQAAAkTJGADZGADlGh0CBMgAANgAAOQAAkTJGADZGADlGh0CBMgAANgAAOQAAkTJGADZGADlGh0CBMgAANgAAOQAAkTlGAD1GAEBGh0CBOQAAPQAAQAAAkTlGAD1GAEBGh0CBOQAAPQAAQAAAkTJGADZGADlGh0CBMgAANgAAOQAAkTJGADZGADlGh0CBMgAANgAAOQAAkTlGAD1GAEBGh0CBOQAAPQAAQAAAkTlGAD1GAEBGh0CBOQAAPQAAQAAAkTJGADZGADlGh0CBMgAANgAAOQAAkTJGADZGADlGh0CBMgAANgAAOQAAkTlGAD1GAEBGh0CBOQAAPQAAQAAAkTlGAD1GAEBGh0CBOQAAPQAAQAAAkTJGADZGADlGh0CBMgAANgAAOQAAkTJGADZGADlGh0CBMgAANgAAOQAAkTlGAD1GAEBGh0CBOQAAPQAAQAAAkTJGADZGADlGh0CBMgAANgAAOQAA/y8ATVRyawAAAS8A/wMEQmFzcwDCIQCSJl+HQIImAACSJl+HQIImAACSLV+HQIItAACSLV+HQIItAACSJl+HQIImAACSJl+HQIImAACSLV+HQIItAACSLV+HQIItAACSJl+HQIImAACSJl+HQIImAACSLV+HQIItAACSLV+HQIItAACSJl+HQIImAACSJl+HQIImAACSLV+HQIItAACSJl+HQIImAACSJl+HQIImAACSJl+HQIImAACSLV+HQIItAACSLV+HQIItAACSJl+HQIImAACSJl+HQIImAACSLV+HQIItAACSLV+HQIItAACSJl+HQIImAACSJl+HQIImAACSLV+HQIItAACSLV+HQIItAACSJl+HQIImAACSJl+HQIImAACSLV+HQIItAACSJl+HQIImAAD/LwA="},{"id":"sunny_vlog","title":"Sunny Vlog","source":"Original composition by garageband-bridge. Free to use (CC0).","license":"CC0-1.0","tags":["original","upbeat","vlog","pop"],"length":"0:32","b64":"TVRoZAAAAAYAAQAFAeBNVHJrAAAAKQD/AwpTdW5ueSBWbG9nAP9YBAQCGAgA/1EDB8I7AP9ZAgEAgfAA/y8ATVRyawAACpIA/wMHVWt1bGVsZQDAGQCQQ0gAR0gASkiBcIBDAABHAABKAACQQ0gAR0gASkiBcIBDAABHAABKAACQQ0gAR0gASkiBcIBDAABHAABKAACQQ0gAR0gASkiBcIBDAABHAABKAACQQ0gAR0gASkiBcIBDAABHAABKAACQQ0gAR0gASkiBcIBDAABHAABKAACQQ0gAR0gASkiBcIBDAABHAABKAACQQ0gAR0gASkiBcIBDAABHAABKAACQPkgAQkgARUiBcIA+AABCAABFAACQPkgAQkgARUiBcIA+AABCAABFAACQPkgAQkgARUiBcIA+AABCAABFAACQPkgAQkgARUiBcIA+AABCAABFAACQPkgAQkgARUiBcIA+AABCAABFAACQPkgAQkgARUiBcIA+AABCAABFAACQPkgAQkgARUiBcIA+AABCAABFAACQPkgAQkgARUiBcIA+AABCAABFAACQQEgAQ0gAR0iBcIBAAABDAABHAACQQEgAQ0gAR0iBcIBAAABDAABHAACQQEgAQ0gAR0iBcIBAAABDAABHAACQQEgAQ0gAR0iBcIBAAABDAABHAACQQEgAQ0gAR0iBcIBAAABDAABHAACQQEgAQ0gAR0iBcIBAAABDAABHAACQQEgAQ0gAR0iBcIBAAABDAABHAACQQEgAQ0gAR0iBcIBAAABDAABHAACQPEgAQEgAQ0iBcIA8AABAAABDAACQPEgAQEgAQ0iBcIA8AABAAABDAACQPEgAQEgAQ0iBcIA8AABAAABDAACQPEgAQEgAQ0iBcIA8AABAAABDAACQPEgAQEgAQ0iBcIA8AABAAABDAACQPEgAQEgAQ0iBcIA8AABAAABDAACQPEgAQEgAQ0iBcIA8AABAAABDAACQPEgAQEgAQ0iBcIA8AABAAABDAACQQ0gAR0gASkiBcIBDAABHAABKAACQQ0gAR0gASkiBcIBDAABHAABKAACQQ0gAR0gASkiBcIBDAABHAABKAACQQ0gAR0gASkiBcIBDAABHAABKAACQQ0gAR0gASkiBcIBDAABHAABKAACQQ0gAR0gASkiBcIBDAABHAABKAACQQ0gAR0gASkiBcIBDAABHAABKAACQQ0gAR0gASkiBcIBDAABHAABKAACQPkgAQkgARUiBcIA+AABCAABFAACQPkgAQkgARUiBcIA+AABCAABFAACQPkgAQkgARUiBcIA+AABCAABFAACQPkgAQkgARUiBcIA+AABCAABFAACQPkgAQkgARUiBcIA+AABCAABFAACQPkgAQkgARUiBcIA+AABCAABFAACQPkgAQkgARUiBcIA+AABCAABFAACQPkgAQkgARUiBcIA+AABCAABFAACQQEgAQ0gAR0iBcIBAAABDAABHAACQQEgAQ0gAR0iBcIBAAABDAABHAACQQEgAQ0gAR0iBcIBAAABDAABHAACQQEgAQ0gAR0iBcIBAAABDAABHAACQQEgAQ0gAR0iBcIBAAABDAABHAACQQEgAQ0gAR0iBcIBAAABDAABHAACQQEgAQ0gAR0iBcIBAAABDAABHAACQQEgAQ0gAR0iBcIBAAABDAABHAACQPEgAQEgAQ0iBcIA8AABAAABDAACQPEgAQEgAQ0iBcIA8AABAAABDAACQPEgAQEgAQ0iBcIA8AABAAABDAACQPEgAQEgAQ0iBcIA8AABAAABDAACQPEgAQEgAQ0iBcIA8AABAAABDAACQPEgAQEgAQ0iBcIA8AABAAABDAACQPEgAQEgAQ0iBcIA8AABAAABDAACQPEgAQEgAQ0iBcIA8AABAAABDAACQQ0gAR0gASkiBcIBDAABHAABKAACQQ0gAR0gASkiBcIBDAABHAABKAACQQ0gAR0gASkiBcIBDAABHAABKAACQQ0gAR0gASkiBcIBDAABHAABKAACQQ0gAR0gASkiBcIBDAABHAABKAACQQ0gAR0gASkiBcIBDAABHAABKAACQQ0gAR0gASkiBcIBDAABHAABKAACQQ0gAR0gASkiBcIBDAABHAABKAACQPkgAQkgARUiBcIA+AABCAABFAACQPkgAQkgARUiBcIA+AABCAABFAACQPkgAQkgARUiBcIA+AABCAABFAACQPkgAQkgARUiBcIA+AABCAABFAACQPkgAQkgARUiBcIA+AABCAABFAACQPkgAQkgARUiBcIA+AABCAABFAACQPkgAQkgARUiBcIA+AABCAABFAACQPkgAQkgARUiBcIA+AABCAABFAACQQEgAQ0gAR0iBcIBAAABDAABHAACQQEgAQ0gAR0iBcIBAAABDAABHAACQQEgAQ0gAR0iBcIBAAABDAABHAACQQEgAQ0gAR0iBcIBAAABDAABHAACQQEgAQ0gAR0iBcIBAAABDAABHAACQQEgAQ0gAR0iBcIBAAABDAABHAACQQEgAQ0gAR0iBcIBAAABDAABHAACQQEgAQ0gAR0iBcIBAAABDAABHAACQPEgAQEgAQ0iBcIA8AABAAABDAACQPEgAQEgAQ0iBcIA8AABAAABDAACQPEgAQEgAQ0iBcIA8AABAAABDAACQPEgAQEgAQ0iBcIA8AABAAABDAACQPEgAQEgAQ0iBcIA8AABAAABDAACQPEgAQEgAQ0iBcIA8AABAAABDAACQPEgAQEgAQ0iBcIA8AABAAABDAACQPEgAQEgAQ0iBcIA8AABAAABDAACQQ0gAR0gASkiBcIBDAABHAABKAACQQ0gAR0gASkiBcIBDAABHAABKAACQQ0gAR0gASkiBcIBDAABHAABKAACQQ0gAR0gASkiBcIBDAABHAABKAACQQ0gAR0gASkiBcIBDAABHAABKAACQQ0gAR0gASkiBcIBDAABHAABKAACQQ0gAR0gASkiBcIBDAABHAABKAACQQ0gAR0gASkiBcIBDAABHAABKAACQPkgAQkgARUiBcIA+AABCAABFAACQPkgAQkgARUiBcIA+AABCAABFAACQPkgAQkgARUiBcIA+AABCAABFAACQPkgAQkgARUiBcIA+AABCAABFAACQPkgAQkgARUiBcIA+AABCAABFAACQPkgAQkgARUiBcIA+AABCAABFAACQPkgAQkgARUiBcIA+AABCAABFAACQPkgAQkgARUiBcIA+AABCAABFAACQQEgAQ0gAR0iBcIBAAABDAABHAACQQEgAQ0gAR0iBcIBAAABDAABHAACQQEgAQ0gAR0iBcIBAAABDAABHAACQQEgAQ0gAR0iBcIBAAABDAABHAACQQEgAQ0gAR0iBcIBAAABDAABHAACQQEgAQ0gAR0iBcIBAAABDAABHAACQQEgAQ0gAR0iBcIBAAABDAABHAACQQEgAQ0gAR0iBcIBAAABDAABHAACQPEgAQEgAQ0iBcIA8AABAAABDAACQPEgAQEgAQ0iBcIA8AABAAABDAACQPEgAQEgAQ0iBcIA8AABAAABDAACQPEgAQEgAQ0iBcIA8AABAAABDAACQPEgAQEgAQ0iBcIA8AABAAABDAACQPEgAQEgAQ0iBcIA8AABAAABDAACQPEgAQEgAQ0iBcIA8AABAAABDAACQPEgAQEgAQ0iBcIA8AABAAABDAAD/LwBNVHJrAAABLwD/AwRCYXNzAMEhAJErX4dAgSsAAJEyX4dAgTIAAJEmX4dAgSYAAJEtX4dAgS0AAJEoX4dAgSgAAJEvX4dAgS8AAJEkX4dAgSQAAJErX4dAgSsAAJErX4dAgSsAAJEyX4dAgTIAAJEmX4dAgSYAAJEtX4dAgS0AAJEoX4dAgSgAAJEvX4dAgS8AAJEkX4dAgSQAAJErX4dAgSsAAJErX4dAgSsAAJEyX4dAgTIAAJEmX4dAgSYAAJEtX4dAgS0AAJEoX4dAgSgAAJEvX4dAgS8AAJEkX4dAgSQAAJErX4dAgSsAAJErX4dAgSsAAJEyX4dAgTIAAJEmX4dAgSYAAJEtX4dAgS0AAJEoX4dAgSgAAJEvX4dAgS8AAJEkX4dAgSQAAJErX4dAgSsAAP8vAE1UcmsAAAGOAP8DB1doaXN0bGUAwlGeAJJHWoNggkcAAJJKWoNggkoAAJJPWoVQgk8AAJJOWoFwgk4AAJJMWoNggkwAAJJKWoNggkoAAJJHWodAgkcAAJJIWoNggkgAAJJMWoNggkwAAJJRWoVQglEAAJJPWoFwgk8AAJJOWoNggk4AAJJMWoNggkwAAJJKWodAgkoAAJJHWoNggkcAAJJKWoNggkoAAJJPWoVQgk8AAJJOWoFwgk4AAJJMWoNggkwAAJJKWoNggkoAAJJHWoNggkcAAJJDWoNggkMAAJJIWoNggkgAAJJMWoNggkwAAJJKWoNggkoAAJJIWoNggkgAAJJHWodAgkcAAJJDWodAgkMAAJJHWoNggkcAAJJKWoNggkoAAJJPWoVQgk8AAJJOWoFwgk4AAJJMWoNggkwAAJJKWoNggkoAAJJHWodAgkcAAJJIWoNggkgAAJJMWoNggkwAAJJRWoVQglEAAJJPWoFwgk8AAJJOWoNggk4AAJJKWoNggkoAAJJPWodAgk8AngD/LwBNVHJrAAAGUAD/AwVEcnVtcwDJAACZJFoAKlp4iSQAACoAeJkqWniJKgB4mSZaACpaeIkmAAAqAHiZKlp4iSoAeJkkWgAqWniJJAAAKgB4mSRaACpaeIkkAAAqAHiZJloAJ1oAKlp4iSYAACcAACoAeJkqWniJKgB4mSRaACpaeIkkAAAqAHiZKlp4iSoAeJkmWgAqWniJJgAAKgB4mSpaeIkqAHiZJFoAKlp4iSQAACoAeJkkWgAqWniJJAAAKgB4mSZaACdaACpaeIkmAAAnAAAqAHiZKlp4iSoAeJkkWgAqWniJJAAAKgB4mSpaeIkqAHiZJloAKlp4iSYAACoAeJkqWniJKgB4mSRaACpaeIkkAAAqAHiZJFoAKlp4iSQAACoAeJkmWgAnWgAqWniJJgAAJwAAKgB4mSpaeIkqAHiZJFoAKlp4iSQAACoAeJkqWniJKgB4mSZaACpaeIkmAAAqAHiZKlp4iSoAeJkkWgAqWniJJAAAKgB4mSRaACpaeIkkAAAqAHiZJloAJ1oAKlp4iSYAACcAACoAeJkqWniJKgB4mSRaACpaeIkkAAAqAHiZKlp4iSoAeJkmWgAqWniJJgAAKgB4mSpaeIkqAHiZJFoAKlp4iSQAACoAeJkkWgAqWniJJAAAKgB4mSZaACdaACpaeIkmAAAnAAAqAHiZKlp4iSoAeJkkWgAqWniJJAAAKgB4mSpaeIkqAHiZJloAKlp4iSYAACoAeJkqWniJKgB4mSRaACpaeIkkAAAqAHiZJFoAKlp4iSQAACoAeJkmWgAnWgAqWniJJgAAJwAAKgB4mSpaeIkqAHiZJFoAKlp4iSQAACoAeJkqWniJKgB4mSZaACpaeIkmAAAqAHiZKlp4iSoAeJkkWgAqWniJJAAAKgB4mSRaACpaeIkkAAAqAHiZJloAJ1oAKlp4iSYAACcAACoAeJkqWniJKgB4mSRaACpaeIkkAAAqAHiZKlp4iSoAeJkmWgAqWniJJgAAKgB4mSpaeIkqAHiZJFoAKlp4iSQAACoAeJkkWgAqWniJJAAAKgB4mSZaACdaACpaeIkmAAAnAAAqAHiZKlp4iSoAeJkkWgAqWniJJAAAKgB4mSpaeIkqAHiZJloAKlp4iSYAACoAeJkqWniJKgB4mSRaACpaeIkkAAAqAHiZJFoAKlp4iSQAACoAeJkmWgAnWgAqWniJJgAAJwAAKgB4mSpaeIkqAHiZJFoAKlp4iSQAACoAeJkqWniJKgB4mSZaACpaeIkmAAAqAHiZKlp4iSoAeJkkWgAqWniJJAAAKgB4mSRaACpaeIkkAAAqAHiZJloAJ1oAKlp4iSYAACcAACoAeJkqWniJKgB4mSRaACpaeIkkAAAqAHiZKlp4iSoAeJkmWgAqWniJJgAAKgB4mSpaeIkqAHiZJFoAKlp4iSQAACoAeJkkWgAqWniJJAAAKgB4mSZaACdaACpaeIkmAAAnAAAqAHiZKlp4iSoAeJkkWgAqWniJJAAAKgB4mSpaeIkqAHiZJloAKlp4iSYAACoAeJkqWniJKgB4mSRaACpaeIkkAAAqAHiZJFoAKlp4iSQAACoAeJkmWgAnWgAqWniJJgAAJwAAKgB4mSpaeIkqAHiZJFoAKlp4iSQAACoAeJkqWniJKgB4mSZaACpaeIkmAAAqAHiZKlp4iSoAeJkkWgAqWniJJAAAKgB4mSRaACpaeIkkAAAqAHiZJloAJ1oAKlp4iSYAACcAACoAeJkqWniJKgB4mSRaACpaeIkkAAAqAHiZKlp4iSoAeJkmWgAqWniJJgAAKgB4mSpaeIkqAHiZJFoAKlp4iSQAACoAeJkkWgAqWniJJAAAKgB4mSZaACdaACpaeIkmAAAnAAAqAHiZKlp4iSoAeJkkWgAqWniJJAAAKgB4mSpaeIkqAHiZJloAKlp4iSYAACoAeJkqWniJKgB4mSRaACpaeIkkAAAqAHiZJFoAKlp4iSQAACoAeJkmWgAnWgAqWniJJgAAJwAAKgB4mSpaeIkqAHiZJFoAKlp4iSQAACoAeJkqWniJKgB4mSZaACpaeIkmAAAqAHiZKlp4iSoAeJkkWgAqWniJJAAAKgB4mSRaACpaeIkkAAAqAHiZJloAJ1oAKlp4iSYAACcAACoAeJkqWniJKgB4/y8A"},{"id":"twinkle_twinkle","title":"Twinkle Twinkle Little Star","source":"Traditional French melody 'Ah! vous dirai-je, maman' (1761). Public domain. Arrangement by garageband-bridge.","license":"public-domain","tags":["traditional","kids","lullaby"],"length":"0:30","b64":"TVRoZAAAAAYAAQAEAeBNVHJrAAAAOgD/AxtUd2lua2xlIFR3aW5rbGUgTGl0dGxlIFN0YXIA/1gEBAIYCAD/UQMJiWgA/1kCAACBtAD/LwBNVHJrAAABiwD/AwZNZWxvZHkAwAAAkEhag2CASAAAkEhag2CASAAAkE9ag2CATwAAkE9ag2CATwAAkFFag2CAUQAAkFFag2CAUQAAkE9ah0CATwAAkE1ag2CATQAAkE1ag2CATQAAkExag2CATAAAkExag2CATAAAkEpag2CASgAAkEpag2CASgAAkEhah0CASAAAkE9ag2CATwAAkE9ag2CATwAAkE1ag2CATQAAkE1ag2CATQAAkExag2CATAAAkExag2CATAAAkEpah0CASgAAkE9ag2CATwAAkE9ag2CATwAAkE1ag2CATQAAkE1ag2CATQAAkExag2CATAAAkExag2CATAAAkEpah0CASgAAkEhag2CASAAAkEhag2CASAAAkE9ag2CATwAAkE9ag2CATwAAkFFag2CAUQAAkFFag2CAUQAAkE9ah0CATwAAkE1ag2CATQAAkE1ag2CATQAAkExag2CATAAAkExag2CATAAAkEpag2CASgAAkEpag2CASgAAkEhah0CASAAA/y8ATVRyawAAA3QA/wMJTXVzaWMgQm94AMEEAJE8PIFwgTwAAJFAPIFwgUAAAJFDPIFwgUMAAJE8PIFwgTwAAJE8PIFwgTwAAJFAPIFwgUAAAJFDPIFwgUMAAJE8PIFwgTwAAJFBPIFwgUEAAJFFPIFwgUUAAJFIPIFwgUgAAJFBPIFwgUEAAJE8PIFwgTwAAJFAPIFwgUAAAJFDPIFwgUMAAJE8PIFwgTwAAJFBPIFwgUEAAJFFPIFwgUUAAJFIPIFwgUgAAJFBPIFwgUEAAJE8PIFwgTwAAJFAPIFwgUAAAJFDPIFwgUMAAJE8PIFwgTwAAJFDPIFwgUMAAJFHPIFwgUcAAJFKPIFwgUoAAJFDPIFwgUMAAJE8PIFwgTwAAJFAPIFwgUAAAJFDPIFwgUMAAJE8PIFwgTwAAJE8PIFwgTwAAJFAPIFwgUAAAJFDPIFwgUMAAJE8PIFwgTwAAJFBPIFwgUEAAJFFPIFwgUUAAJFIPIFwgUgAAJFBPIFwgUEAAJE8PIFwgTwAAJFAPIFwgUAAAJFDPIFwgUMAAJE8PIFwgTwAAJFDPIFwgUMAAJFHPIFwgUcAAJFKPIFwgUoAAJFDPIFwgUMAAJE8PIFwgTwAAJFAPIFwgUAAAJFDPIFwgUMAAJE8PIFwgTwAAJFBPIFwgUEAAJFFPIFwgUUAAJFIPIFwgUgAAJFBPIFwgUEAAJE8PIFwgTwAAJFAPIFwgUAAAJFDPIFwgUMAAJE8PIFwgTwAAJFDPIFwgUMAAJFHPIFwgUcAAJFKPIFwgUoAAJFDPIFwgUMAAJE8PIFwgTwAAJFAPIFwgUAAAJFDPIFwgUMAAJE8PIFwgTwAAJE8PIFwgTwAAJFAPIFwgUAAAJFDPIFwgUMAAJE8PIFwgTwAAJFBPIFwgUEAAJFFPIFwgUUAAJFIPIFwgUgAAJFBPIFwgUEAAJE8PIFwgTwAAJFAPIFwgUAAAJFDPIFwgUMAAJE8PIFwgTwAAJFBPIFwgUEAAJFFPIFwgUUAAJFIPIFwgUgAAJFBPIFwgUEAAJE8PIFwgTwAAJFAPIFwgUAAAJFDPIFwgUMAAJE8PIFwgTwAAJFDPIFwgUMAAJFHPIFwgUcAAJFKPIFwgUoAAJFDPIFwgUMAAJE8PIFwgTwAAJFAPIFwgUAAAJFDPIFwgUMAAJE8PIFwgTwAAP8vAE1UcmsAAADnAP8DBEJhc3MAwiEAkiRfh0CCJAAAkiRfh0CCJAAAkilfh0CCKQAAkiRfh0CCJAAAkilfh0CCKQAAkiRfh0CCJAAAkitfh0CCKwAAkiRfh0CCJAAAkiRfh0CCJAAAkilfh0CCKQAAkiRfh0CCJAAAkitfh0CCKwAAkiRfh0CCJAAAkilfh0CCKQAAkiRfh0CCJAAAkitfh0CCKwAAkiRfh0CCJAAAkiRfh0CCJAAAkilfh0CCKQAAkiRfh0CCJAAAkilfh0CCKQAAkiRfh0CCJAAAkitfh0CCKwAAkiRfh0CCJAAA/y8A"}]</script>
+<script>
+{
+const $=id=>document.getElementById(id);
+const COLORS=['#ff4a3d','#1f5bff','#ffb800','#00a6a6','#c2398d','#6b8e23','#ff8a00','#4b5bd6'];
+const DRUMC='#8a8f9e';
+let LIB=JSON.parse($('library').textContent||'[]');
+
+// ---------- MIDI parsing ----------
+function parseMidi(buf){
+  const d=new DataView(buf);let p=0;
+  const str=n=>{let s='';for(let i=0;i<n;i++)s+=String.fromCharCode(d.getUint8(p+i));p+=n;return s};
+  const u32=()=>{const v=d.getUint32(p);p+=4;return v},u16=()=>{const v=d.getUint16(p);p+=2;return v},u8=()=>d.getUint8(p++);
+  const vlq=()=>{let v=0,b;do{b=u8();v=(v<<7)|(b&127)}while(b&128);return v};
+  if(str(4)!=='MThd')throw Error('Not a MIDI file');
+  const hl=u32();u16();const nt=u16();const div=u16();p=8+hl;
+  if(div&0x8000)throw Error('SMPTE timing is not supported');
+  const tempos=[{tick:0,us:500000}],tracks=[];
+  for(let t=0;t<nt&&p<d.byteLength;t++){
+    if(str(4)!=='MTrk'){break}
+    const len=u32(),end=p+len;let tick=0,rs=0;
+    const tr={name:'',program:null,notes:[],channels:new Set()};const open={};
+    while(p<end){
+      tick+=vlq();let st=d.getUint8(p);
+      if(st&128){p++;if(st<0xf0)rs=st}else st=rs;
+      if(st===0xff){const ty=u8(),l=vlq();
+        if(ty===0x51)tempos.push({tick,us:(d.getUint8(p)<<16)|(d.getUint8(p+1)<<8)|d.getUint8(p+2)});
+        if(ty===0x03&&!tr.name){tr.name=new TextDecoder().decode(new Uint8Array(buf,p,l))}
+        p+=l}
+      else if(st===0xf0||st===0xf7){p+=vlq()}
+      else{const ty=st&0xf0,ch=st&15;const a=u8(),b=(ty===0xc0||ty===0xd0)?0:u8();
+        if(ty===0xc0&&tr.program===null)tr.program=a;
+        const k=ch*128+a;
+        if(ty===0x90&&b>0){(open[k]=open[k]||[]).push({tick,vel:b});tr.channels.add(ch)}
+        else if(ty===0x80||(ty===0x90&&b===0)){const o=open[k]&&open[k].shift();if(o)tr.notes.push({pitch:a,ch,t0:o.tick,t1:tick,vel:o.vel})}}
+    }
+    p=end;if(tr.notes.length)tracks.push(tr);
+  }
+  tempos.sort((a,b)=>a.tick-b.tick);
+  const sec=tick=>{let s=0,last=0,us=500000;for(const tp of tempos){if(tp.tick>=tick)break;s+=(tp.tick-last)/div*us/1e6;last=tp.tick;us=tp.us}return s+(tick-last)/div*us/1e6};
+  let dur=0;
+  for(const tr of tracks){tr.drums=[...tr.channels].every(c=>c===9);for(const n of tr.notes){n.s=sec(n.t0);n.e=Math.max(sec(n.t1),n.s+.03);dur=Math.max(dur,n.e)}tr.notes.sort((a,b)=>a.s-b.s)}
+  return {tracks,dur,bpm:Math.round(60e6/tempos[tempos.length>1?1:0].us)};
+}
+
+// ---------- synth ----------
+let ac=null,master=null,noiseBuf=null;
+function audio(){
+  if(ac)return ac;
+  ac=new (window.AudioContext||window.webkitAudioContext)();
+  const comp=ac.createDynamicsCompressor();comp.connect(ac.destination);
+  master=ac.createGain();master.gain.value=.5;master.connect(comp);
+  noiseBuf=ac.createBuffer(1,ac.sampleRate,ac.sampleRate);const ch=noiseBuf.getChannelData(0);for(let i=0;i<ch.length;i++)ch[i]=Math.random()*2-1;
+  return ac;
+}
+function family(prog){if(prog===null)return'keys';if(prog<8)return'keys';if(prog<16)return'bell';if(prog<24)return'organ';if(prog<32)return'pluck';if(prog<40)return'bass';if(prog<56)return'pad';if(prog<80)return'lead';if(prog<88)return'lead';if(prog<96)return'pad';return'keys'}
+const VOICE={keys:{w:'triangle',a:.005,dec:.9,sus:.25,rel:.25,f:3200,g:.32},bell:{w:'sine',a:.002,dec:.6,sus:.05,rel:.5,f:6000,g:.3},organ:{w:'sine',a:.02,dec:.1,sus:.9,rel:.08,f:4000,g:.22,h:true},pluck:{w:'triangle',a:.003,dec:.35,sus:.1,rel:.15,f:2600,g:.34},bass:{w:'sawtooth',a:.005,dec:.3,sus:.6,rel:.08,f:700,g:.36},pad:{w:'sawtooth',a:.25,dec:.4,sus:.7,rel:.6,f:1400,g:.14},lead:{w:'square',a:.01,dec:.2,sus:.6,rel:.12,f:2400,g:.14}};
+function tone(n,t,len,fam,dest){
+  const v=VOICE[fam],f=440*2**((n.pitch-69)/12),g=ac.createGain(),lp=ac.createBiquadFilter();
+  lp.type='lowpass';lp.frequency.value=v.f;lp.connect(g);g.connect(dest);
+  const peak=v.g*(n.vel/127),end=t+len;
+  g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(peak,t+v.a);g.gain.setTargetAtTime(peak*v.sus,t+v.a,v.dec/3);
+  g.gain.setValueAtTime(g.gain.value,end);g.gain.cancelScheduledValues(end);g.gain.setTargetAtTime(0,end,v.rel/3);
+  const oscs=[f].concat(v.h?[f*2,f*3]:[]).map((fr,i)=>{const o=ac.createOscillator();o.type=v.w;o.frequency.value=fr;
+    if(i){const gg=ac.createGain();gg.gain.value=.4/i;o.connect(gg);gg.connect(lp)}else o.connect(lp);o.start(t);o.stop(end+v.rel*2+.05);return o});
+}
+function noise(t,len,type,freq,gain,dest){const s=ac.createBufferSource();s.buffer=noiseBuf;const fl=ac.createBiquadFilter();fl.type=type;fl.frequency.value=freq;const g=ac.createGain();g.gain.setValueAtTime(gain,t);g.gain.exponentialRampToValueAtTime(.001,t+len);s.connect(fl);fl.connect(g);g.connect(dest);s.start(t);s.stop(t+len+.05)}
+function boom(t,f0,f1,len,gain,dest){const o=ac.createOscillator(),g=ac.createGain();o.frequency.setValueAtTime(f0,t);o.frequency.exponentialRampToValueAtTime(f1,t+len);g.gain.setValueAtTime(gain,t);g.gain.exponentialRampToValueAtTime(.001,t+len);o.connect(g);g.connect(dest);o.start(t);o.stop(t+len+.05)}
+function drum(n,t,dest){const v=.6*n.vel/127,k=n.pitch;
+  if(k===35||k===36)boom(t,150,45,.35,v*1.6,dest);
+  else if(k===38||k===40){noise(t,.18,'highpass',1500,v*.7,dest);boom(t,220,140,.1,v*.6,dest)}
+  else if(k===39){for(let i=0;i<3;i++)noise(t+i*.012,.12,'bandpass',1200,v*.7,dest)}
+  else if(k===42||k===44)noise(t,.05,'highpass',7000,v*.45,dest);
+  else if(k===46)noise(t,.3,'highpass',6500,v*.4,dest);
+  else if(k===49||k===57)noise(t,1.2,'highpass',5000,v*.4,dest);
+  else if(k===51||k===59)noise(t,.5,'bandpass',8000,v*.3,dest);
+  else if(k>=41&&k<=50)boom(t,90+(k-41)*18,60+(k-41)*10,.3,v*1.2,dest);
+  else noise(t,.08,'bandpass',3000,v*.4,dest);
+}
+
+// ---------- state & transport ----------
+let song=null,cur=-1,playing=false,pos=0,startAt=0,rate=1,loop=false,timer=null,bus=null,idx=[];
+const fmt=s=>{s=Math.max(0,s);return Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0')};
+function now(){return playing?pos+(ac.currentTime-startAt)*rate:pos}
+function audible(tr){const solo=song.tracks.some(t=>t.solo);return solo?tr.solo:!tr.mute}
+function schedule(){
+  const t=now(),ahead=t+.25*rate;
+  song.tracks.forEach((tr,i)=>{const ns=tr.notes;while(idx[i]<ns.length&&ns[idx[i]].s<ahead){const n=ns[idx[i]++];if(n.s<t-.05||!audible(tr))continue;
+    const when=startAt+(n.s-pos)/rate;tr.drums?drum(n,when,bus):tone(n,when,(n.e-n.s)/rate,tr.fam,bus)}});
+  if(t>=song.dur+.3){if(loop){seek(0,true)}else{stop(true);pos=0}}
+}
+function seek(s,keep){const was=playing||keep;halt();pos=Math.max(0,Math.min(s,song?song.dur:0));if(was)start()}
+function start(){if(!song)return;audio();ac.resume();if(pos>=song.dur)pos=0;bus=ac.createGain();bus.connect(master);
+  idx=song.tracks.map(tr=>{let i=0;while(i<tr.notes.length&&tr.notes[i].s<pos)i++;return i});
+  startAt=ac.currentTime+.05;playing=true;timer=setInterval(schedule,25);schedule();$('play').textContent='Pause';$('play').setAttribute('aria-label','Pause')}
+function halt(){if(!playing)return;pos=now();playing=false;clearInterval(timer);if(bus){const b=bus;b.gain.setTargetAtTime(0,ac.currentTime,.02);setTimeout(()=>b.disconnect(),300)}$('play').textContent='Play';$('play').setAttribute('aria-label','Play')}
+function stop(){halt();pos=0;draw()}
+
+// ---------- drawing ----------
+const cv=$('roll'),fig=$('fig');
+function draw(){
+  const W=fig.clientWidth,H=fig.clientHeight,dpr=window.devicePixelRatio||1;
+  if(cv.width!==Math.round(W*dpr)||cv.height!==Math.round(H*dpr)){cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr)}
+  const x=cv.getContext('2d');x.setTransform(dpr,0,0,dpr,0,0);x.clearRect(0,0,W,H);
+  if(!song)return;
+  const cs=getComputedStyle(document.body),line=getComputedStyle($('probe')).color||'#ddd';
+  const mel=song.tracks.filter(t=>!t.drums),hasDr=song.tracks.some(t=>t.drums);
+  let lo=127,hi=0;for(const t of mel)for(const n of t.notes){lo=Math.min(lo,n.pitch);hi=Math.max(hi,n.pitch)}
+  if(lo>hi){lo=48;hi=72}lo-=2;hi+=2;
+  const L=16,R=16,T=14,drH=hasDr?Math.min(64,H*.18):0,B=22+drH,pw=W-L-R,ph=H-T-B;
+  const X=s=>L+s/song.dur*pw,rowH=ph/(hi-lo+1),Y=p=>T+(hi-p)*rowH;
+  x.strokeStyle=line;x.lineWidth=1;x.fillStyle=cs.color;x.font='13px Archivo, sans-serif';x.globalAlpha=1;
+  const beat=60/song.bpm,bar=beat*4,nb=song.dur/bar;let bpl=[1,2,4,8,16,32].find(k=>nb/k*44<pw)||64;const step=bar*bpl;
+  for(let s=0,b=1;s<=song.dur+1e-6;s+=step,b+=Math.round(step/bar)){const xx=Math.round(X(s))+.5;x.beginPath();x.moveTo(xx,T);x.lineTo(xx,H-22);x.stroke();x.globalAlpha=.6;if(xx<W-28)x.fillText(String(b),xx+3,H-6);x.globalAlpha=1}
+  for(let p=Math.ceil(lo/12)*12;p<=hi;p+=12){const yy=Math.round(Y(p))+.5;x.beginPath();x.moveTo(L,yy);x.lineTo(W-R,yy);x.stroke()}
+  const t=now();
+  song.tracks.forEach(tr=>{x.fillStyle=tr.drums?DRUMC:tr.color;const on=audible(tr);
+    for(const n of tr.notes){const x0=X(n.s),x1=Math.max(X(n.e),x0+2);let y,h;
+      if(tr.drums){const lanes=[[35,36],[38,40,39],[42,44,46],[49,51,57,59]];let li=lanes.findIndex(l=>l.includes(n.pitch));if(li<0)li=1;h=Math.max(3,drH/5);y=H-22-drH+li*(drH/4)+2}
+      else{y=Y(n.pitch)+.5;h=Math.max(2,rowH-1)}
+      x.globalAlpha=!on?.12:(t>=n.s&&t<n.e&&playing?1:.78);x.fillRect(x0,y,tr.drums?Math.max(2,Math.min(x1-x0,4)):x1-x0-1,h)}});
+  x.globalAlpha=1;const px=X(Math.min(t,song.dur));x.fillStyle=cs.color;x.fillRect(px-1,T-6,2,H-T-16);
+  $('clock').textContent=fmt(t)+' / '+fmt(song.dur);
+}
+const ro=new ResizeObserver(draw);ro.observe(fig);
+function frame(){if(playing)draw();requestAnimationFrame(frame)}requestAnimationFrame(frame);
+fig.addEventListener('pointerdown',e=>{if(!song)return;const r=fig.getBoundingClientRect();seek((e.clientX-r.left-16)/(r.width-32)*song.dur);draw()});
+
+// ---------- UI ----------
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function b64buf(b){const s=atob(b),a=new Uint8Array(s.length);for(let i=0;i<s.length;i++)a[i]=s.charCodeAt(i);return a.buffer}
+function load(buf,meta){
+  halt();pos=0;let m;
+  try{m=parseMidi(buf)}catch(e){$('empty').textContent='Could not read that file: '+e.message;$('empty').hidden=false;return}
+  if(!m.tracks.length){$('empty').textContent='That file has no notes.';$('empty').hidden=false;return}
+  let ci=0;m.tracks.forEach(tr=>{tr.fam=family(tr.program);tr.color=tr.drums?DRUMC:COLORS[ci++%COLORS.length];tr.mute=false;tr.solo=false});
+  song=m;$('empty').hidden=true;$('title').textContent=meta.title;
+  $('src').textContent=[meta.source,meta.license&&('License: '+meta.license),m.bpm+' BPM'].filter(Boolean).join(' · ');
+  $('tracks').innerHTML=m.tracks.map((tr,i)=>`<div class="trk"><span class="sw" style="background:${tr.color}"></span><div><b>${esc(tr.name||('Track '+(i+1)))}</b><small>${tr.drums?'drums':tr.fam} · ${tr.notes.length} notes</small></div><button data-i="${i}" data-k="mute" aria-pressed="false">Mute</button><button data-i="${i}" data-k="solo" aria-pressed="false">Solo</button></div>`).join('');
+  draw();
+}
+$('tracks').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const tr=song.tracks[+b.dataset.i],k=b.dataset.k;tr[k]=!tr[k];b.setAttribute('aria-pressed',tr[k]);draw()});
+function renderList(){const q=($('find').value||'').toLowerCase();let lastCat=null;
+  $('songs').innerHTML=LIB.map((s,i)=>{if(q&&!(s.title+' '+(s.tags||[]).join(' ')+' '+(s.category||'')).toLowerCase().includes(q))return'';let head='';if(s.category&&s.category!==lastCat){lastCat=s.category;head=`<li class="cat">${esc(s.category)}</li>`}return head+`<li><button data-i="${i}" class="${i===cur?'on':''}"><b>${esc(s.title)}</b><span class="len">${esc(s.length||'')}</span><span class="meta">${esc((s.tags||[]).join(', '))} · ${esc(s.license)}</span></button></li>`}).join('')||`<li class="note">${q?'No songs match.':'No built-in songs in this copy. Open a .mid file instead.'}</li>`;$('songsh').textContent=LIB.length>8?`Songs (${LIB.length})`:'Songs'}
+$('find').addEventListener('input',renderList);
+function pick(i,play){cur=i;renderList();const s=LIB[i];load(b64buf(s.b64),s);if(play)start()}
+$('songs').addEventListener('click',e=>{const b=e.target.closest('button');if(b)pick(+b.dataset.i,true)});
+$('play').addEventListener('click',()=>{if(!song)return;playing?halt():start()});
+$('stop').addEventListener('click',()=>stop());
+$('loop').addEventListener('click',e=>{loop=!loop;e.currentTarget.setAttribute('aria-pressed',loop);e.currentTarget.style.background=loop?'rgba(255,255,255,.22)':''});
+$('rate').addEventListener('input',e=>{const p=now();const was=playing;halt();rate=e.target.value/100;$('ratev').textContent=e.target.value+'%';pos=p;if(was)start()});
+function openFile(f){if(!f)return;f.arrayBuffer().then(b=>{cur=-1;renderList();load(b,{title:f.name.replace(/\.midi?$/i,''),source:'Your file',license:''})})}
+$('file').addEventListener('change',e=>openFile(e.target.files[0]));
+document.addEventListener('dragover',e=>{e.preventDefault();document.body.classList.add('drop')});
+document.addEventListener('dragleave',e=>{if(!e.relatedTarget)document.body.classList.remove('drop')});
+document.addEventListener('drop',e=>{e.preventDefault();document.body.classList.remove('drop');openFile(e.dataTransfer.files[0])});
+document.addEventListener('keydown',e=>{if(e.code==='Space'&&!/INPUT|BUTTON|SELECT/.test(e.target.tagName)){e.preventDefault();$('play').click()}});
+$('copy').addEventListener('click',()=>{const t=song?$('title').textContent:'a song';const msg=cur>=0?`Open "${t}" from the garageband-bridge song library in GarageBand.`:`Describe the MIDI file "${t}.mid" and write a bass line that fits it.`;
+  (navigator.clipboard?navigator.clipboard.writeText(msg):Promise.reject()).then(()=>{$('copied').textContent='Copied: '+msg},()=>{$('copied').textContent='Copy this: '+msg})});
+function boot(){renderList();if(LIB.length)pick(0,false);else{$('empty').textContent='Open or drop a .mid file to see and hear it.'}}
+// A library.json next to the page (an array like the embedded one) replaces the built-in list.
+fetch('library.json').then(r=>r.ok?r.json():null).then(d=>{if(Array.isArray(d)&&d.length)LIB=d}).catch(()=>{}).finally(boot);
+}
+</script>
+</body>
+</html>
