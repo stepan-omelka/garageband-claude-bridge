@@ -50,6 +50,9 @@ h2{font-size:22px;font-weight:800;line-height:1.1;margin:0 0 12px;letter-spacing
 .songs .on{background:var(--panel);box-shadow:inset 4px 0 0 #ff4a3d}
 .songs b{font-weight:600}
 .songs .meta{grid-column:1/-1;color:var(--mute);font-size:13px}
+.cat{list-style:none;font:800 15px Archivo,sans-serif;padding:16px 8px 6px;border-bottom:1px solid var(--line);color:var(--mute)}
+.find{width:100%;min-height:44px;font:16px Archivo,system-ui,sans-serif;padding:0 12px;border-radius:10px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);margin-bottom:12px}
+.songs{max-height:640px;overflow-y:auto}
 .songs .len{font-variant-numeric:tabular-nums;color:var(--mute);white-space:nowrap}
 .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px;align-items:center}
 .row .btn{display:inline-flex;align-items:center;border-color:var(--line)}
@@ -81,7 +84,8 @@ h2{font-size:22px;font-weight:800;line-height:1.1;margin:0 0 12px;letter-spacing
     <p class="note">Sounds here are simple browser synths, a preview only. GarageBand picks its own instruments when it opens the file; the track names carry over.</p>
   </div>
   <div>
-    <h2>Songs</h2>
+    <h2 id="songsh">Songs</h2>
+    <input class="find" id="find" type="search" placeholder="Search by title, style or key" aria-label="Search songs">
     <ul class="songs" id="songs"></ul>
     <div class="row">
       <label class="btn">Open a .mid file<input type="file" id="file" accept=".mid,.midi,audio/midi"></label>
@@ -96,7 +100,7 @@ h2{font-size:22px;font-weight:800;line-height:1.1;margin:0 0 12px;letter-spacing
 const $=id=>document.getElementById(id);
 const COLORS=['#ff4a3d','#1f5bff','#ffb800','#00a6a6','#c2398d','#6b8e23','#ff8a00','#4b5bd6'];
 const DRUMC='#8a8f9e';
-const LIB=JSON.parse($('library').textContent||'[]');
+let LIB=JSON.parse($('library').textContent||'[]');
 
 // ---------- MIDI parsing ----------
 function parseMidi(buf){
@@ -202,7 +206,7 @@ function draw(){
   const L=16,R=16,T=14,drH=hasDr?Math.min(64,H*.18):0,B=22+drH,pw=W-L-R,ph=H-T-B;
   const X=s=>L+s/song.dur*pw,rowH=ph/(hi-lo+1),Y=p=>T+(hi-p)*rowH;
   x.strokeStyle=line;x.lineWidth=1;x.fillStyle=cs.color;x.font='13px Archivo, sans-serif';x.globalAlpha=1;
-  const beat=60/song.bpm,bar=beat*4;const step=W<520?bar*4:bar*(song.dur/bar>40?4:1);
+  const beat=60/song.bpm,bar=beat*4,nb=song.dur/bar;let bpl=[1,2,4,8,16,32].find(k=>nb/k*44<pw)||64;const step=bar*bpl;
   for(let s=0,b=1;s<=song.dur+1e-6;s+=step,b+=Math.round(step/bar)){const xx=Math.round(X(s))+.5;x.beginPath();x.moveTo(xx,T);x.lineTo(xx,H-22);x.stroke();x.globalAlpha=.6;if(xx<W-28)x.fillText(String(b),xx+3,H-6);x.globalAlpha=1}
   for(let p=Math.ceil(lo/12)*12;p<=hi;p+=12){const yy=Math.round(Y(p))+.5;x.beginPath();x.moveTo(L,yy);x.lineTo(W-R,yy);x.stroke()}
   const t=now();
@@ -232,7 +236,9 @@ function load(buf,meta){
   draw();
 }
 $('tracks').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const tr=song.tracks[+b.dataset.i],k=b.dataset.k;tr[k]=!tr[k];b.setAttribute('aria-pressed',tr[k]);draw()});
-function renderList(){$('songs').innerHTML=LIB.map((s,i)=>`<li><button data-i="${i}" class="${i===cur?'on':''}"><b>${esc(s.title)}</b><span class="len">${esc(s.length||'')}</span><span class="meta">${esc((s.tags||[]).join(', '))} · ${esc(s.license)}</span></button></li>`).join('')||'<li class="note">No built-in songs in this copy. Open a .mid file instead.</li>'}
+function renderList(){const q=($('find').value||'').toLowerCase();let lastCat=null;
+  $('songs').innerHTML=LIB.map((s,i)=>{if(q&&!(s.title+' '+(s.tags||[]).join(' ')+' '+(s.category||'')).toLowerCase().includes(q))return'';let head='';if(s.category&&s.category!==lastCat){lastCat=s.category;head=`<li class="cat">${esc(s.category)}</li>`}return head+`<li><button data-i="${i}" class="${i===cur?'on':''}"><b>${esc(s.title)}</b><span class="len">${esc(s.length||'')}</span><span class="meta">${esc((s.tags||[]).join(', '))} · ${esc(s.license)}</span></button></li>`}).join('')||`<li class="note">${q?'No songs match.':'No built-in songs in this copy. Open a .mid file instead.'}</li>`;$('songsh').textContent=LIB.length>8?`Songs (${LIB.length})`:'Songs'}
+$('find').addEventListener('input',renderList);
 function pick(i,play){cur=i;renderList();const s=LIB[i];load(b64buf(s.b64),s);if(play)start()}
 $('songs').addEventListener('click',e=>{const b=e.target.closest('button');if(b)pick(+b.dataset.i,true)});
 $('play').addEventListener('click',()=>{if(!song)return;playing?halt():start()});
@@ -247,8 +253,9 @@ document.addEventListener('drop',e=>{e.preventDefault();document.body.classList.
 document.addEventListener('keydown',e=>{if(e.code==='Space'&&!/INPUT|BUTTON|SELECT/.test(e.target.tagName)){e.preventDefault();$('play').click()}});
 $('copy').addEventListener('click',()=>{const t=song?$('title').textContent:'a song';const msg=cur>=0?`Open "${t}" from the garageband-bridge song library in GarageBand.`:`Describe the MIDI file "${t}.mid" and write a bass line that fits it.`;
   (navigator.clipboard?navigator.clipboard.writeText(msg):Promise.reject()).then(()=>{$('copied').textContent='Copied: '+msg},()=>{$('copied').textContent='Copy this: '+msg})});
-renderList();
-if(LIB.length)pick(0,false);else{$('empty').textContent='Open or drop a .mid file to see and hear it.'}
+function boot(){renderList();if(LIB.length)pick(0,false);else{$('empty').textContent='Open or drop a .mid file to see and hear it.'}}
+// A library.json next to the page (an array like the embedded one) replaces the built-in list.
+fetch('library.json').then(r=>r.ok?r.json():null).then(d=>{if(Array.isArray(d)&&d.length)LIB=d}).catch(()=>{}).finally(boot);
 }
 </script>
 </body>
