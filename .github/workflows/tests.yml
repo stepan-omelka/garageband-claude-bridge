@@ -19,3 +19,6 @@ jobs:
       - run: uv run pytest -q
       - run: uv run garageband-bridge demo --no-open
       - run: uv run garageband-bridge library
+      - name: songlib generator tests
+        working-directory: extras/songlib
+        run: uv run --project ../.. python -m pytest -q tests -c /dev/null -p no:cacheprovider
