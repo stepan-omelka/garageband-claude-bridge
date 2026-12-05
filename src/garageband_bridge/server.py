@@ -7,6 +7,7 @@ write the example song to a .mid file (and open it in GarageBand on a Mac).
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import logging
 import os
@@ -22,7 +23,7 @@ import mido
 from mcp.server.fastmcp import FastMCP
 from mcp.types import CallToolResult, TextContent
 
-from . import __version__, band, library, live, theory
+from . import __version__, band, library, live, midi_tools, styles, theory
 from .composer import DRUM_MAP, INSTRUMENTS, SpecError, compose, midi_bytes
 from .garageband import TRANSPORT_ACTIONS, GarageBand
 
@@ -90,7 +91,7 @@ def guarded(fn: Callable[[], CallToolResult]) -> CallToolResult:
     """Run a tool body, turning every exception into a readable error (never a traceback)."""
     try:
         return fn()
-    except (BridgeError, SpecError, theory.TheoryError, live.LiveMidiError, band.BandError, library.LibraryError) as e:
+    except (BridgeError, SpecError, theory.TheoryError, live.LiveMidiError, band.BandError, library.LibraryError, midi_tools.MidiEditError) as e:
         return fail(str(e))
     except Exception as e:  # pragma: no cover - last resort
         log.exception("unexpected error")
@@ -209,6 +210,7 @@ Song spec (JSON object):
     {name, instrument, channel?, notes: [{pitch: "C4"|60, start: beats, duration: beats, velocity: 1-127}]}
     {name, instrument, melody: "E4:1 E4:1 F4:1 G4:1 r:1 C5+E5:2", melody_start?: 0, melody_repeat?: 1}
        (compact: PITCH:BEATS[:VELOCITY] tokens one after another, r = rest, + = chord, | ignored)
+    {name, drums: true, groove: "rock"|"pop"|"hiphop"|"lofi"|"house"|"funk"|"reggae"|"trap"|"ballad"|"waltz"|"bossa"|"shuffle"}
     {name, drums: true, pattern: {kick: "x...x...x...x...", snare: "....X.......X..."}, bars?, steps_per_beat?: 4}
        (x = hit, X = accent, . = rest; 16 steps = one 4/4 bar; without 'bars' the pattern fills the song)
     {name, instrument, chords: {progression: "i VI III VII" | "Am F C G", bars_per_chord: 1,
@@ -430,6 +432,90 @@ def build_server(
 
         return guarded(body)
 
+    # -------------------------------------------------------------- styles & MIDI editing
+    @mcp.tool()
+    def style_presets(mood: str | None = None) -> CallToolResult:
+        """Ready-made building blocks. Without a mood: lists the drum grooves (use them as
+        {"drums": true, "groove": "<name>"}) and the moods. With a mood (happy, sad, epic, chill,
+        jazzy, dark, nostalgic, uplifting, blues): chord progressions in roman numerals that fit it."""
+
+        def body() -> CallToolResult:
+            if mood:
+                try:
+                    items = styles.suggest(mood)
+                except KeyError as e:
+                    raise BridgeError(e.args[0]) from None
+                return ok("\n".join(f"{p}  ({d})" for p, d in items),
+                          {"mood": mood, "progressions": [{"progression": p, "description": d} for p, d in items]})
+            lines = ["Drum grooves:"] + [
+                f"  {g.name}: {g.description} ({g.time_signature[0]}/{g.time_signature[1]}, {g.tempo_range[0]}-{g.tempo_range[1]} BPM)"
+                for g in styles.GROOVES.values()
+            ] + ["Moods for progressions: " + ", ".join(styles.PROGRESSIONS)]
+            return ok("\n".join(lines), {
+                "grooves": [{"name": g.name, "description": g.description, "time_signature": list(g.time_signature),
+                             "tempo_range": list(g.tempo_range), "pattern": g.pattern, "steps_per_beat": g.steps_per_beat}
+                            for g in styles.GROOVES.values()],
+                "moods": list(styles.PROGRESSIONS),
+            })
+
+        return guarded(body)
+
+    @mcp.tool()
+    def edit_midi_file(
+        path: str,
+        transpose: int = 0,
+        tempo: float | None = None,
+        quantize: float | None = None,
+        quantize_strength: float = 1.0,
+        humanize_ms: float = 0.0,
+        humanize_velocity: int = 0,
+        velocity_scale: float = 1.0,
+        tracks: list[int | str] | None = None,
+        open_in_garageband: bool = False,
+    ) -> CallToolResult:
+        """Edit any existing .mid file and save the result as a NEW file (the original is kept).
+        transpose: semitones (+2 = up a whole step; drums untouched). tempo: new BPM.
+        quantize: grid in beats (0.25 = 16ths, 0.5 = 8ths, 1/3 = triplets) with quantize_strength 0-1.
+        humanize_ms / humanize_velocity: small random timing (ms) and velocity changes so it sounds played.
+        velocity_scale: 0.7 = softer, 1.3 = louder. tracks: indices or names to edit (default all)."""
+
+        def body() -> CallToolResult:
+            src = resolve_midi_path(path)
+            try:
+                mf = mido.MidiFile(str(src))
+            except Exception as e:
+                raise BridgeError(f"Couldn't read '{src.name}' as a standard MIDI file: {e}") from None
+            if not any([transpose, tempo, quantize, humanize_ms, humanize_velocity, velocity_scale != 1.0]):
+                raise BridgeError("Nothing to do: set transpose, tempo, quantize, humanize_ms, humanize_velocity or velocity_scale.")
+            out, rep = midi_tools.edit_midi(
+                mf, transpose=transpose, tempo=tempo, quantize=quantize, quantize_strength=quantize_strength,
+                humanize_ms=humanize_ms, humanize_velocity=humanize_velocity, velocity_scale=velocity_scale, tracks=tracks,
+            )
+            changes = []
+            if transpose:
+                changes.append(f"transposed {transpose:+d}")
+            if tempo:
+                changes.append(f"tempo {tempo:g} BPM")
+            if quantize:
+                changes.append(f"quantized to {quantize:g} beats")
+            if humanize_ms or humanize_velocity:
+                changes.append("humanized")
+            if velocity_scale != 1.0:
+                changes.append(f"velocity x{velocity_scale:g}")
+            buf = io.BytesIO()
+            out.save(file=buf)
+            dest = write_new_file(output_dir(), safe_stem(src.stem + " (" + ", ".join(changes) + ")"), buf.getvalue())
+            text, data = describe_midi(dest)
+            text = (f"Saved {dest.name} ({'; '.join(changes)}; {rep.notes_changed} notes changed"
+                    + (f", {rep.notes_dropped} dropped outside the MIDI range" if rep.notes_dropped else "") + ").\n" + text)
+            data.update(notes_changed=rep.notes_changed, notes_dropped=rep.notes_dropped, source=str(src))
+            if open_in_garageband:
+                o = gb.open_file(dest)
+                return (ok if o.ok else fail)(text + "\n" + o.message, data)
+            return ok(text, data)
+
+        return guarded(body)
+
     # -------------------------------------------------------------- library
     @mcp.tool()
     def list_library(tag: str | None = None) -> CallToolResult:
@@ -624,6 +710,8 @@ Workflow:
 3. Write a song spec (title, tempo, time_signature, key, tracks with notes / drum patterns / chords / bassline helpers). Name tracks clearly: GarageBand shows the track NAME; it picks its own instrument sounds, the GM instrument is only a hint.
    For melodies use the compact `melody` string (PITCH:BEATS tokens) instead of long note lists.
    For ready-made, copyright-free music, `list_library` and `compose_from_library`.
+   For drum grooves and mood-based progressions, `style_presets`. To change an existing .mid
+   (transpose, tempo, quantize, humanize), `edit_midi_file`.
 4. Call `compose_and_open` (or `create_midi_file` then `open_in_garageband`). Summarise what you wrote: bars, tempo, key, tracks.
 5. Iterate on my feedback by changing the spec and generating a NEW file. GarageBand opens each file as a new project, so if I want to keep my own recordings tell me to drag the new .mid (or individual regions) into my existing project instead.
 6. To audition ideas live, call `list_midi_outputs`, then `play_notes` (needs the IAC Driver; it plays on my selected track). Ask before using `garageband_transport`; it needs Accessibility permission.

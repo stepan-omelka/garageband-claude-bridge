@@ -29,6 +29,8 @@ EXPECTED_TOOLS = {
     "list_library",
     "get_library_song",
     "compose_from_library",
+    "style_presets",
+    "edit_midi_file",
 }
 
 

@@ -199,6 +199,19 @@ uv run garageband-bridge library ode_to_joy # write it to a .mid (and open it on
 Each song is a plain JSON file in `src/garageband_bridge/library_data/`. Adding one is
 a good first contribution (public-domain or your own music only).
 
+## Grooves, moods and editing MIDI files
+
+- **Drum grooves:** instead of writing a drum pattern, Claude can pick one of 12
+  ready-made grooves (rock, pop, hiphop, lofi, house, funk, reggae, trap, ballad, waltz,
+  bossa, shuffle). Ask "use a bossa groove".
+- **Chords by mood:** "give me a sad progression" returns progressions that fit
+  (happy, sad, epic, chill, jazzy, dark, nostalgic, uplifting, blues), in any key.
+- **Edit any .mid file:** transpose it, change its tempo, tighten it to the grid
+  (quantize), make it sound less robotic (humanize), or make it softer or louder.
+  The result is always a new file; your original stays untouched. Try:
+
+  > Transpose my "Night Drive.mid" down two semitones, slow it to 85 BPM and humanize it.
+
 ## Adding a part to one of your songs
 
 Ask, for example:
@@ -265,7 +278,7 @@ press Space twice in GarageBand.
   `open_in_garageband`, `compose_and_open`, `list_midi_outputs`, `play_notes`,
   `play_midi_file`, `stop_playback`, `garageband_transport`, `list_garageband_projects`,
   `describe_garageband_project`, `add_part_to_project`, `list_library`,
-  `get_library_song`, `compose_from_library`, plus the `songwriting_session` prompt.
+  `get_library_song`, `compose_from_library`, `style_presets`, `edit_midi_file`, plus the `songwriting_session` prompt.
 - Melodies can be written compactly: `"melody": "E4:1 E4:1 F4:1 G4:1 r:1 C5+E5:2"`
   (`PITCH:BEATS`, `r` = rest, `+` = chord, optional `:VELOCITY`).
 - [PROMPT.md](PROMPT.md) is the prompt this project was first built from by a Claude
