@@ -49,8 +49,9 @@ class FakeOut:
         pass
 
 
-def mac(runner):
-    return GarageBand(runner=runner, platform="darwin", path_exists=lambda p: True, env={})
+def mac(runner, ax=lambda prompt: None):
+    # ax=None result -> fall back to the osascript check, so tests never ask the real system
+    return GarageBand(runner=runner, platform="darwin", path_exists=lambda p: True, env={}, ax_check=ax)
 
 
 def server_for(runner, sleeps=None):
@@ -260,3 +261,20 @@ def test_setup_permissions_off_mac():
 
     res = call(build_server(gb=GarageBand(runner=never, platform="linux"), sleep=lambda x: None), "setup_permissions")
     assert res.isError and "only matter on macOS" in txt(res)
+
+
+def test_native_accessibility_check_is_used_with_prompt():
+    asked = []
+
+    def ax(prompt):
+        asked.append(prompt)
+        return False
+
+    r = PermRunner(ui_enabled="true")
+    s = build_server(gb=mac(r, ax=ax), live_backend=FakeOut, sleep=lambda x: None)
+    res = call(s, "setup_permissions")
+    assert res.isError and asked == [True]
+    assert not any("UI elements enabled" in " ".join(c) for c in r.calls)
+    asked.clear()
+    call(s, "setup_permissions", {"ask": False})
+    assert asked == [False]

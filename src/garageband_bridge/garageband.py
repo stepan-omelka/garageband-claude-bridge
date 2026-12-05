@@ -134,11 +134,13 @@ class GarageBand:
         platform: str | None = None,
         path_exists: Callable[[str], bool] | None = None,
         env: dict[str, str] | None = None,
+        ax_check: Callable[[bool], bool | None] | None = None,
     ) -> None:
         self.runner = runner or subprocess_runner
         self.platform = platform or sys.platform
         self.path_exists = path_exists or (lambda p: Path(p).exists())
         self.env = env
+        self.ax_check = ax_check or ax_is_trusted
 
     # ------------------------------------------------------------------ basics
     @property
@@ -469,7 +471,7 @@ class GarageBand:
         'would like to control this computer' dialog when it isn't allowed yet."""
         if not self.is_macos:
             return False
-        trusted = ax_is_trusted(prompt)
+        trusted = self.ax_check(prompt)
         if trusted is not None:
             return trusted
         r = self._run("osascript", "-e", 'tell application "System Events" to get UI elements enabled')
