@@ -151,6 +151,9 @@ useful. Validate inputs and return actionable errors (never stack traces).
 | `list_library` / `get_library_song` / `compose_from_library` | A built-in library of song specs (JSON files packaged with the module, each with `source`, `license` and `tags` fields kept out of the spec). Only public-domain melodies (traditional tunes, composers who died long ago) in new arrangements, and original CC0 tracks; never copyrighted songs. Test that every entry composes and that its melodies stay in key. |
 | `style_presets` | Drum grooves by genre (usable as `{"drums": true, "groove": "rock"}` in a song spec) and roman-numeral progressions by mood. |
 | `edit_midi_file` | Transpose (drums untouched), change tempo, quantize (grid + strength), humanize (seeded timing/velocity jitter), scale velocities, per track; always writes a new file. |
+| `setup_permissions` | Check GarageBand install, Automation (GarageBand + System Events), Accessibility (AXIsProcessTrustedWithOptions with prompt via ctypes, fallback `UI elements enabled`) and the IAC Driver; trigger native prompts, open the right System Settings pane / Audio MIDI Setup for what's missing. |
+| `garageband_open_project` / `garageband_new_project` / `garageband_save` / `garageband_export_audio` / `garageband_menu` / `garageband_window_info` / `garageband_press_button` | UI scripting through System Events (menu items matched by name prefix, AppleScript strings escaped); save and export verify that the file appeared. |
+| `import_midi_into_project` | Record each MIDI track of a .mid onto its own new track of the open (or given) project over IAC. |
 | `bridge_status` | Report OS, whether GarageBand is installed/running, rtmidi availability, IAC ports found, output folder. Claude should call this first. |
 
 Also expose an MCP **prompt** named `songwriting_session` that tells Claude the
