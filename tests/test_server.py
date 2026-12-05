@@ -31,6 +31,15 @@ EXPECTED_TOOLS = {
     "compose_from_library",
     "style_presets",
     "edit_midi_file",
+    "garageband_open_project",
+    "garageband_new_project",
+    "garageband_save",
+    "garageband_export_audio",
+    "garageband_menu",
+    "garageband_window_info",
+    "garageband_press_button",
+    "import_midi_into_project",
+    "setup_permissions",
 }
 
 

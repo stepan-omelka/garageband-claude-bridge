@@ -76,6 +76,16 @@ config snippet below).
 
 ## 3. One-time Mac setup
 
+**The easy way:** once the bridge is connected to Claude (step 4), just say
+*"set up the GarageBand permissions"*. Claude runs `setup_permissions`, which checks
+everything below, makes macOS show its own permission prompts where it can (click
+**OK** / **Allow**), opens the exact System Settings page for anything you have to
+switch on yourself, and opens Audio MIDI Setup if the IAC Driver is off. Run it again
+afterwards to confirm everything says OK. macOS never lets an app grant itself these
+permissions, so the final click is always yours.
+
+The manual way:
+
 ### Turn on the IAC Driver (for live playing)
 
 1. Open **Audio MIDI Setup** (Applications > Utilities, or search with Spotlight).
@@ -219,6 +229,27 @@ a good first contribution (public-domain or your own music only).
 
   > Transpose my "Night Drive.mid" down two semitones, slow it to 85 BPM and humanize it.
 
+## Controlling GarageBand itself
+
+With Accessibility switched on, Claude can drive GarageBand's own menus and dialogs:
+
+| Ask Claude to... | Tool |
+|---|---|
+| open one of your projects | `garageband_open_project` |
+| start a new empty project | `garageband_new_project` |
+| save, or save under a new name/folder | `garageband_save` |
+| export the song as AAC, MP3, AIFF or WAV | `garageband_export_audio` |
+| bring a .mid's parts into the open project, one new track each | `import_midi_into_project` |
+| use any menu command (e.g. Track > New Track) | `garageband_menu` |
+| check what dialog is open, and press its buttons | `garageband_window_info`, `garageband_press_button` |
+
+How it works: GarageBand has no scripting API, so these tools use macOS UI scripting
+(the same thing as clicking the menus yourself). It works with the English menu names
+and can break if Apple renames a menu. Every tool reports exactly what failed.
+Things GarageBand doesn't allow from outside at all: **exporting MIDI** (GarageBand only
+exports audio) and **editing notes that are already in a project**. Importing works by
+recording each part in live, so leave the keyboard alone while it runs.
+
 ## Adding a part to one of your songs
 
 Ask, for example:
@@ -285,7 +316,10 @@ press Space twice in GarageBand.
   `open_in_garageband`, `compose_and_open`, `list_midi_outputs`, `play_notes`,
   `play_midi_file`, `stop_playback`, `garageband_transport`, `list_garageband_projects`,
   `describe_garageband_project`, `add_part_to_project`, `list_library`,
-  `get_library_song`, `compose_from_library`, `style_presets`, `edit_midi_file`, plus the `songwriting_session` prompt.
+  `get_library_song`, `compose_from_library`, `style_presets`, `edit_midi_file`,
+  `setup_permissions`, `garageband_open_project`, `garageband_new_project`, `garageband_save`,
+  `garageband_export_audio`, `garageband_menu`, `garageband_window_info`,
+  `garageband_press_button`, `import_midi_into_project`, plus the `songwriting_session` prompt.
 - Melodies can be written compactly: `"melody": "E4:1 E4:1 F4:1 G4:1 r:1 C5+E5:2"`
   (`PITCH:BEATS`, `r` = rest, `+` = chord, optional `:VELOCITY`).
 - [PROMPT.md](PROMPT.md) is the prompt this project was first built from by a Claude

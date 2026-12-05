@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import io
+import tempfile
 import json
 import logging
 import os
@@ -25,7 +26,7 @@ from mcp.types import CallToolResult, TextContent
 
 from . import __version__, band, library, live, midi_tools, styles, theory
 from .composer import DRUM_MAP, INSTRUMENTS, SpecError, compose, midi_bytes
-from .garageband import TRANSPORT_ACTIONS, GarageBand
+from .garageband import TRANSPORT_ACTIONS, GarageBand, host_app_name
 
 log = logging.getLogger("garageband_bridge")
 
@@ -592,6 +593,31 @@ def build_server(
 
         return guarded(body)
 
+    def record_take(events, bars, bpm, beats_per_bar, count_in_bars, new_track, port, steps):
+        """New track (optional), Return, Record, play the events, Stop. Returns (error, report)."""
+        if new_track:
+            o = gb.new_software_instrument_track()
+            if not o.ok:
+                return o.message, None
+            steps.append("Created a new software instrument track.")
+            sleep_fn(1.5)
+        for action in ("go_to_start", "record"):
+            o = gb.transport(action)
+            if not o.ok:
+                return o.message, None
+        steps.append("Pressed Record.")
+        sleep_fn(count_in_bars * beats_per_bar * 60.0 / bpm + 0.1)
+        rep = live.perform(events, port, live_backend, sleep=sleep_fn)
+        sleep_fn(0.5)
+        o = gb.transport("play_stop")
+        steps.append(
+            f"Played {rep.notes} notes ({bars:.2f} bars at {bpm:g} BPM) into the track and stopped."
+            if o.ok else "Played the notes, but couldn't press Stop: " + o.message
+        )
+        if rep.stopped:
+            steps.append("Playback was stopped early with stop_playback.")
+        return None, rep
+
     @mcp.tool()
     async def add_part_to_project(
         project: str,
@@ -629,24 +655,9 @@ def build_server(
                 return fail(o.message, o.data or None)
             steps.append(o.message)
             sleep_fn(4.0)  # let GarageBand load the project
-            if new_track:
-                o = gb.new_software_instrument_track()
-                if not o.ok:
-                    return fail(o.message, {"steps": steps})
-                steps.append("Created a new software instrument track.")
-                sleep_fn(1.5)
-            for action in ("go_to_start", "record"):
-                o = gb.transport(action)
-                if not o.ok:
-                    return fail(o.message, {"steps": steps})
-            steps.append("Pressed Record.")
-            sleep_fn(count_in_bars * beats_per_bar * 60.0 / bpm + 0.1)
-            rep = live.perform(events, port, live_backend, sleep=sleep_fn)
-            sleep_fn(0.5)
-            o = gb.transport("play_stop")
-            steps.append(f"Played {rep.notes} notes ({bars:.2f} bars at {bpm:g} BPM) into the track and stopped." if o.ok else "Played the notes, but couldn't press Stop: " + o.message)
-            if rep.stopped:
-                steps.append("Playback was stopped early with stop_playback.")
+            err, rep = record_take(events, bars, bpm, beats_per_bar, count_in_bars, new_track, port, steps)
+            if err:
+                return fail(err, {"steps": steps})
             if save:
                 o = gb.save()
                 steps.append("Saved the project." if o.ok else "Couldn't save: " + o.message)
@@ -654,6 +665,241 @@ def build_server(
             return ok("\n".join(steps), {"steps": steps, "project": info.path, "tempo": bpm, "bars": round(bars, 3), "notes": rep.notes})
 
         return await anyio.to_thread.run_sync(guarded, body)
+
+    # -------------------------------------------------------------- GarageBand app control (UI scripting)
+    def ui_result(o) -> CallToolResult:
+        return (ok if o.ok else fail)(o.message, o.data or None)
+
+    @mcp.tool()
+    def garageband_open_project(path: str) -> CallToolResult:
+        """Open an existing GarageBand project (.band) so you can work on it."""
+        return guarded(lambda: ui_result(gb.open_project(path)))
+
+    @mcp.tool()
+    def garageband_new_project() -> CallToolResult:
+        """Create a new, empty GarageBand project with one Software Instrument track (File > New,
+        Empty Project). Needs Accessibility permission. For a project that already has Claude's
+        music in it, use compose_and_open instead."""
+        return guarded(lambda: ui_result(gb.new_empty_project()))
+
+    @mcp.tool()
+    def garageband_save(name: str | None = None, folder: str | None = None) -> CallToolResult:
+        """Save the front project. With a name: Save As (optionally into folder, default the folder
+        GarageBand suggests, usually ~/Music/GarageBand). Without: plain Save (Cmd-S)."""
+
+        def body() -> CallToolResult:
+            if not name:
+                return ui_result(gb.save())
+            o = gb.save_as(safe_stem(name), folder)
+            if o.ok and folder:
+                target = Path(folder).expanduser() / f"{safe_stem(name)}.band"
+                for _ in range(10):
+                    if target.exists():
+                        return ok(f"Saved {target}.", {"path": str(target)})
+                    sleep_fn(1.0)
+                return fail(f"GarageBand didn't confirm the save: {target} doesn't exist. Check for an open dialog "
+                            "with garageband_window_info.", {"expected": str(target)})
+            return ui_result(o)
+
+        return guarded(body)
+
+    @mcp.tool()
+    def garageband_export_audio(name: str, folder: str | None = None, format: str = "AAC", wait_seconds: int = 120) -> CallToolResult:
+        """Export the front project as audio (Share > Export Song to Disk): format AAC (.m4a), MP3, AIFF or WAV.
+        Saved to folder (default: the bridge's output folder). Waits for the file to appear.
+        GarageBand cannot export MIDI; to get MIDI, compose with this bridge (create_midi_file)."""
+
+        def body() -> CallToolResult:
+            out_dir = Path(folder).expanduser() if folder else output_dir()
+            out_dir.mkdir(parents=True, exist_ok=True)
+            stem = safe_stem(name)
+            o = gb.export_audio(stem, str(out_dir), format)
+            if not o.ok:
+                return ui_result(o)
+            exts = {"aac": ".m4a", "mp3": ".mp3", "aiff": ".aif", "wav": ".wav", "wave": ".wav"}
+            ext = exts.get(format.lower(), "")
+            candidates = [out_dir / f"{stem}{ext}", out_dir / f"{stem}.aiff", out_dir / f"{stem}.wave"]
+            for _ in range(max(1, min(wait_seconds, 600))):
+                for c in candidates:
+                    if c.exists() and c.stat().st_size > 0:
+                        return ok(f"Exported {c} ({c.stat().st_size // 1024} KB).", {"path": str(c)})
+                sleep_fn(1.0)
+            return fail(f"Export didn't produce {candidates[0]} within {wait_seconds}s. GarageBand may still be "
+                        "exporting, or a dialog is waiting: check with garageband_window_info.",
+                        {"expected": str(candidates[0])})
+
+        return guarded(body)
+
+    @mcp.tool()
+    def garageband_menu(menu: str | None = None, item: str | None = None, submenu_item: str | None = None) -> CallToolResult:
+        """Use any GarageBand menu command. No menu: list the menu bar. Menu only: list its items.
+        Menu + item (+ submenu_item): click it (the name's start is enough, e.g. menu "Track",
+        item "New Track"). Needs Accessibility permission. Ask the user before destructive commands."""
+
+        def body() -> CallToolResult:
+            if menu and item:
+                return ui_result(gb.click_menu(menu, item, submenu_item))
+            return ui_result(gb.list_menu(menu))
+
+        return guarded(body)
+
+    @mcp.tool()
+    def garageband_window_info() -> CallToolResult:
+        """See what GarageBand is showing: its windows and any open dialog with its buttons. Use it
+        after menu commands to check for a dialog that needs an answer (garageband_press_button)."""
+        return guarded(lambda: ui_result(gb.window_info()))
+
+    @mcp.tool()
+    def garageband_press_button(name: str) -> CallToolResult:
+        """Press a button by its name in GarageBand's front dialog or window (e.g. "Create", "Don't Save",
+        "Export", "Cancel"). Ask the user before pressing anything that discards work."""
+        return guarded(lambda: ui_result(gb.press_button(name)))
+
+    @mcp.tool()
+    async def import_midi_into_project(
+        midi_path: str,
+        project: str | None = None,
+        tracks: list[int | str] | None = None,
+        count_in_bars: int = 1,
+        save: bool = False,
+        port: str | None = None,
+    ) -> CallToolResult:
+        """Bring a .mid file's parts into an EXISTING project, each on its own new Software Instrument
+        track, by recording them in live over the IAC bus (GarageBand has no MIDI-import command that
+        can be automated). project: a .band to open first, or omit to use the project already open.
+        tracks: which MIDI tracks (index or name; default all with notes). Drum parts arrive as notes on
+        an instrument track: switch that track to a drum kit in GarageBand's Library."""
+
+        def body() -> CallToolResult:
+            src = resolve_midi_path(midi_path)
+            try:
+                mf = mido.MidiFile(str(src))
+            except Exception as e:
+                raise BridgeError(f"Couldn't read '{src.name}' as a standard MIDI file: {e}") from None
+            if mf.type == 2:
+                raise BridgeError("MIDI type 2 files aren't supported.")
+            if not 0 <= count_in_bars <= 2:
+                raise BridgeError("count_in_bars must be 0, 1 or 2.")
+            note_tracks = [i for i, tr in enumerate(mf.tracks) if any(m.type == "note_on" and m.velocity > 0 for m in tr)]
+            if tracks:
+                wanted = midi_tools._select_tracks(mf, tracks)
+                chosen = [i for i in wanted if i in note_tracks]
+                if not chosen:
+                    raise BridgeError("None of the chosen tracks has notes.")
+            else:
+                chosen = note_tracks
+            if not chosen:
+                raise BridgeError(f"'{src.name}' has no notes.")
+            ports = live.list_ports(live_backend)
+            live.choose_port(ports, port)
+            steps: list[str] = []
+            if project:
+                o = gb.open_project(project)
+                if not o.ok:
+                    return fail(o.message)
+                steps.append(o.message)
+                sleep_fn(4.0)
+            first_tempo = next((m.tempo for tr in mf.tracks for m in tr if m.type == "set_tempo"), 500000)
+            bpm = round(mido.tempo2bpm(first_tempo), 3)
+            imported = []
+            for i in chosen:
+                name = next((m.name for m in mf.tracks[i] if m.type == "track_name"), f"Track {i}")
+                one = mido.MidiFile(type=1, ticks_per_beat=mf.ticks_per_beat)
+                head = mido.MidiTrack()
+                tick_msgs = []
+                for tr in mf.tracks:
+                    t = 0
+                    for m in tr:
+                        t += m.time
+                        if m.is_meta and m.type in ("set_tempo", "time_signature"):
+                            tick_msgs.append((t, m))
+                tick_msgs.sort(key=lambda x: x[0])
+                prev = 0
+                for t, m in tick_msgs:
+                    head.append(m.copy(time=t - prev))
+                    prev = t
+                one.tracks.append(head)
+                one.tracks.append(mf.tracks[i])
+                with tempfile.NamedTemporaryFile(suffix=".mid", delete=False) as fh:
+                    one.save(file=fh)
+                    tmp = fh.name
+                try:
+                    events, bars, info = live.midi_file_to_events(tmp)
+                finally:
+                    os.unlink(tmp)
+                ts = info.get("time_signature") or [4, 4]
+                steps.append(f"Track '{name}':")
+                err, rep = record_take(events, bars, bpm, ts[0] * 4 / ts[1], count_in_bars, True, port, steps)
+                if err:
+                    return fail(err, {"steps": steps, "imported": imported})
+                imported.append(name)
+                sleep_fn(1.0)
+            if save:
+                o = gb.save()
+                steps.append("Saved the project." if o.ok else "Couldn't save: " + o.message)
+            steps.append(f"Imported {len(imported)} part(s): {', '.join(imported)}. Rename the new tracks in GarageBand "
+                         "(double-click a track name) and pick sounds in the Library.")
+            return ok("\n".join(steps), {"steps": steps, "imported": imported})
+
+        return await anyio.to_thread.run_sync(guarded, body)
+
+    @mcp.tool()
+    def setup_permissions(ask: bool = True) -> CallToolResult:
+        """One-time setup check for everything the GarageBand tools need, with the native macOS
+        permission prompts where macOS allows them. Checks: GarageBand installed, permission to
+        control GarageBand and System Events (Automation), Accessibility (for menus and keys),
+        and the IAC Driver (for live playing and recording parts). ask=True shows macOS's own
+        prompts and opens the right System Settings page for anything still missing."""
+
+        def body() -> CallToolResult:
+            if not gb.is_macos:
+                return fail(f"Permissions only matter on macOS; this is {sys.platform}. MIDI files still work here.")
+            host = host_app_name(gb.env)
+            items: list[dict[str, Any]] = []
+
+            def add(name, okay, fix):
+                items.append({"check": name, "ok": okay, "fix": None if okay else fix})
+
+            app = gb.find_app()
+            if app is None and ask:
+                gb._run("open", "macappstore://apps.apple.com/app/garageband/id682658836")
+            add("GarageBand installed", app is not None,
+                "Install GarageBand (free) from the Mac App Store; I opened its page." if ask else "Install GarageBand from the Mac App Store.")
+
+            for target in ("GarageBand", "System Events"):
+                okay, msg = gb.check_automation(target) if app or target == "System Events" else (False, "")
+                add(f"Allowed to control {target}", okay,
+                    f"In System Settings > Privacy & Security > Automation, open '{host}' and turn on '{target}'. "
+                    "If macOS just showed a prompt, click OK.")
+            auto_missing = any(not i["ok"] for i in items[1:3])
+
+            acc = gb.check_accessibility(prompt=ask)
+            add("Accessibility (menus, keys, dialogs)", acc,
+                f"In System Settings > Privacy & Security > Accessibility, turn on '{host}' (click + to add it), "
+                "then quit and reopen it.")
+
+            try:
+                ports = live.list_ports(live_backend)
+                iac = live.iac_ports(ports)
+                add("IAC Driver online (live playing)", bool(iac), live.IAC_HELP)
+                if not iac and ask:
+                    gb._run("open", "-a", "Audio MIDI Setup")
+            except live.LiveMidiError as e:
+                add("Live MIDI library", False, str(e))
+
+            if ask:
+                if not acc:
+                    gb.open_settings("accessibility")
+                elif auto_missing:
+                    gb.open_settings("automation")
+            missing = [i for i in items if not i["ok"]]
+            lines = [("OK    " if i["ok"] else "NEEDED ") + i["check"] + ("" if i["ok"] else f": {i['fix']}") for i in items]
+            head = ("Everything is set up." if not missing else
+                    f"{len(missing)} thing(s) still need you (macOS only lets you grant these yourself). "
+                    "Run setup_permissions again afterwards.")
+            return (ok if not missing else fail)(head + "\n" + "\n".join(lines), {"checks": items, "host_app": host})
+
+        return guarded(body)
 
     # -------------------------------------------------------------- status
     @mcp.tool()
@@ -705,7 +951,7 @@ def build_server(
         return f"""You are co-writing music with me and delivering it into Apple GarageBand through the garageband-bridge tools.
 {f'My idea: {idea}' if idea else ''}
 Workflow:
-1. Call `bridge_status` first. If it isn't macOS or GarageBand is missing, still write .mid files and tell me where they are.
+1. Call `bridge_status` first (and `setup_permissions` once on a new Mac). If it isn't macOS or GarageBand is missing, still write .mid files and tell me where they are.
 2. Sketch with `music_theory`: check the key's scale and your chord progression (roman numerals or chord symbols) before writing notes.
 3. Write a song spec (title, tempo, time_signature, key, tracks with notes / drum patterns / chords / bassline helpers). Name tracks clearly: GarageBand shows the track NAME; it picks its own instrument sounds, the GM instrument is only a hint.
    For melodies use the compact `melody` string (PITCH:BEATS tokens) instead of long note lists.
