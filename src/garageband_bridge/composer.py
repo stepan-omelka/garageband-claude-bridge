@@ -20,7 +20,7 @@ from typing import Any, Literal, Union
 import mido
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
-from . import theory
+from . import styles, theory
 from .theory import Chord, Key, TheoryError
 
 TICKS_PER_BEAT = 480
@@ -221,6 +221,11 @@ class TrackSpec(BaseModel):
     drums: bool = False
     notes: list[NoteSpec] = Field(default_factory=list)
     pattern: dict[str, str] | None = None
+    groove: str | None = Field(
+        default=None,
+        description="Drum tracks: a ready-made groove instead of 'pattern' (rock, pop, hiphop, lofi, house, "
+        "funk, reggae, trap, ballad, waltz, bossa, shuffle)",
+    )
     bars: int | None = Field(default=None, ge=1, le=1024)
     steps_per_beat: int = Field(default=4, ge=1, le=8, description="Pattern resolution; 4 = 16th notes")
     pattern_start: float = Field(default=0, ge=0, description="Start of the drum pattern in beats")
@@ -256,9 +261,20 @@ class TrackSpec(BaseModel):
                 )
             if self.channel is not None and self.channel != DRUM_CHANNEL:
                 raise ValueError(f"track '{self.name}': drum tracks always use channel 9 (MIDI channel 10)")
+            if self.groove:
+                if self.pattern:
+                    raise ValueError(f"track '{self.name}': use either 'groove' or 'pattern', not both")
+                try:
+                    g = styles.groove(self.groove)
+                except KeyError as e:
+                    raise ValueError(str(e.args[0])) from None
+                self.pattern = dict(g.pattern)
+                self.steps_per_beat = g.steps_per_beat
             if not self.pattern and not self.notes:
-                raise ValueError(f"track '{self.name}': a drum track needs a 'pattern' or 'notes'")
+                raise ValueError(f"track '{self.name}': a drum track needs a 'pattern', 'groove' or 'notes'")
         else:
+            if self.groove:
+                raise ValueError(f"track '{self.name}': 'groove' is only for drum tracks (set \"drums\": true)")
             if self.pattern:
                 raise ValueError(f"track '{self.name}': 'pattern' is only for drum tracks (set \"drums\": true)")
             if self.channel == DRUM_CHANNEL:
